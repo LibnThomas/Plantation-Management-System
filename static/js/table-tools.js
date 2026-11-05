@@ -212,12 +212,18 @@
       }
       setTimeout(cols.apply);
       subtotalRow.innerHTML = "";
-      headers.forEach((_, i) => {
+      const total = (i) => (sums[i] || []).reduce((a, b) => a + b, 0);
+      headers.forEach((th, i) => {
         const td = subtotalRow.insertCell();
         if (i === 0) td.textContent = T.subtotal;
-        if (sums[i] && sums[i].length) {
+        const derived = th.dataset.derived;  // e.g. recovery % = output total x 100 / input total
+        if (derived) {
+          const [top, bottom, times] = derived.split(",").map(Number);
           td.className = "num";
-          td.textContent = fmt(sums[i].reduce((a, b) => a + b, 0), decimals(sums[i]));
+          td.textContent = total(bottom) ? fmt(total(top) * times / total(bottom), 2) + (times === 100 ? " %" : "") : "";
+        } else if (sums[i] && sums[i].length) {
+          td.className = "num";
+          td.textContent = fmt(total(i), decimals(sums[i]));
         }
       });
     }

@@ -23,6 +23,30 @@
         <form method="post" novalidate id="mainForm"{% if popup %} action="?popup=1"{% endif %}>
           {% csrf_token %}
           {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+          {% if duplicates %}
+          <div class="alert alert-warning dup-warning" role="alert" id="dupWarning">
+            <div class="d-flex gap-2 align-items-start">
+              <i class="bi bi-exclamation-triangle-fill fs-4"></i>
+              <div class="flex-grow-1">
+                <div class="fw-semibold">{% t "This looks like an entry that is already saved." %}</div>
+                <div class="small">{% if duplicates|length == 1 %}{% t "An entry with the same details is saved already (below). Check that you are not entering it twice." %}{% else %}{% t "{n} entries with the same details are saved already (below). Check that you are not entering it twice." n=duplicates|length %}{% endif %}</div>
+              </div>
+            </div>
+            <div class="dup-list mt-2">
+              {% for d in duplicates %}
+              <a class="dup-item" href="{{ d.url }}" target="_blank" rel="noopener">
+                {% for label, v in d.cells %}{% if v %}<span><small>{{ label }}</small>{{ v }}</span>{% endif %}{% endfor %}
+                <span class="text-muted"><small>{% t "Saved" %}</small>{{ d.added|date:"d/m/y H:i" }}</span>
+              </a>
+              {% endfor %}
+            </div>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+              <button class="btn btn-warning" name="confirm_duplicate" value="1"><i class="bi bi-check2"></i> {% t "Not a duplicate - save anyway" %}</button>
+              {% if request.POST.save_add %}<input type="hidden" name="save_add" value="1">{% endif %}
+              <a href="{% url 'estate:list' cfg.slug %}" class="btn btn-outline-secondary">{% t "Don't save" %}</a>
+            </div>
+          </div>
+          {% endif %}
           <div class="row g-3">
           {% for field in form %}
             {% if field.name in skip_fields %}{# shown in its own section below #}
@@ -206,6 +230,11 @@
         <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "OT hours (morning + evening)" %}</span><strong class="text-nowrap" data-calc="othours">0</strong></li>
         <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Overtime amount" %}</span><strong class="text-nowrap" data-calc="otamt">0</strong></li>
         {% elif cfg.slug == 'processing' %}
+        <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Input (raw)" %}</span><strong class="text-nowrap" data-calc="in">0</strong></li>
+        <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Output (processed)" %}</span><strong class="text-nowrap" data-calc="out">0</strong></li>
+        <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Ratio (input / output)" %}</span><strong class="text-nowrap" data-calc="ratio">–</strong></li>
+        <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Recovery %" %}</span><strong class="text-nowrap" data-calc="recovery">–</strong></li>
+        <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Output cost per kg" %}</span><strong class="text-nowrap" data-calc="outkg">–</strong></li>
         <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Input quantity x cost per kg" %}</span><strong class="text-nowrap" data-calc="perkg">0</strong></li>
         {% else %}
         <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Fertilizer / chemical cost" %}</span><strong class="text-nowrap" data-calc="input">0</strong></li>
@@ -647,7 +676,12 @@
       const otAmt = otHours * v("ot_rate_per_hour");
       out("wages", money(wages)); out("othours", fmt.format(otHours) + " h"); out("otamt", money(otAmt)); out("total", money(wages + otAmt));
     } else if (document.querySelector('[data-calc="perkg"]')) {
-      const qty = v("input_quantity"), rate = v("processing_cost");
+      const qty = v("input_quantity"), rate = v("processing_cost"), made = v("output_quantity");
+      // same sums as saving (ProcessingBatch.save): ratio = input / output, recovery = output x 100 / input
+      out("in", fmt.format(qty)); out("out", fmt.format(made));
+      out("ratio", made ? (qty / made).toFixed(3) : "–");
+      out("recovery", qty ? fmt.format(made * 100 / qty) + " %" : "–");
+      out("outkg", made ? money(qty * rate / made) : "–");
       out("perkg", fmt.format(qty) + " x " + fmt.format(rate)); out("total", money(qty * rate));
     } else if (document.querySelector('[data-calc="input"]')) {
       const input = window.PMSChem ? window.PMSChem.total() : 0, labour = data.labour_cost || 0;  // older entries only

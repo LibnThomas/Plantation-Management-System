@@ -58,7 +58,7 @@ class FieldOperation(TimeStampedModel):
         default=0,
         blank=True,
         validators=POSITIVE,
-        help_text="Dry mix: how much of the finished mix each plant gets, e.g. 2",
+        help_text="How much of the finished mix each plant gets, e.g. 2",
     )
     packet_size = models.DecimalField(
         "Packet size (kg)",
@@ -135,6 +135,8 @@ class FieldOperation(TimeStampedModel):
         for name in ("tank_litres", "mix_dose", "packet_size", "rounds"):
             if getattr(self, name) is None:  # left empty on the form
                 setattr(self, name, 0)
+        if self.mix_type == "dry":  # a dry mix is entered as the whole quantity mixed: one batch, no jar
+            self.rounds, self.tank_litres = Decimal(1), ZERO
         self.labour_cost = q2((self.workers_count or 0) * (self.wage_per_worker or 0))
         self.total_cost = q2((self.input_cost or 0) + self.labour_cost)
         super().save(*args, **kwargs)
@@ -401,6 +403,15 @@ class ProcessingBatch(TimeStampedModel):
         Product, verbose_name="Product", on_delete=models.PROTECT, related_name="processing_batches"
     )
     process_type = models.ForeignKey(ProcessType, verbose_name="Process", on_delete=models.PROTECT)
+    block = models.ForeignKey(
+        Block,
+        verbose_name="Block / Plot",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="processing_batches",
+        help_text="The plot the raw produce was harvested from",
+    )
     input_quantity = qty_field("Total quantity (input, raw)")
     output_quantity = qty_field("Processed quantity (output)")
     conversion_ratio = models.DecimalField(

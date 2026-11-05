@@ -223,6 +223,25 @@ class SubscriptionApiTests(Base):
         self.assertEqual((app.sub_valid_until, app.sub_max_users), (dt.date(2027, 1, 31), 5))
         self.assertEqual(licence.status(app).state, "active")
 
+    def test_far_off_date_keeps_its_full_year(self):
+        from core import dates
+
+        for typed in ("01-06-2067", "01/06/2067"):
+            r = self.save(sub_valid_until=typed)
+            app = AppSettings.load()
+            self.assertEqual(app.sub_valid_until, dt.date(2067, 6, 1), typed)
+            self.assertEqual(licence.status(app).state, "active")
+            # shown in full, so saving the page again keeps 2067 (not 1967)
+            self.assertContains(r, 'value="01/06/2067"')
+            self.assertContains(r, "01/06/2067")
+        self.save(sub_valid_until="01/06/2067")
+        self.assertEqual(AppSettings.load().sub_valid_until, dt.date(2067, 6, 1))
+        # elsewhere: two digits only where they read back as the same year
+        self.assertEqual(dates.fmt(dt.date(2026, 10, 13)), "13/10/26")
+        self.assertEqual(dates.fmt(dt.date(2067, 6, 1)), "01/06/2067")
+        self.assertEqual(dates.fmt(dt.date(1965, 6, 15)), "15/06/65")
+        self.assertEqual(dates.parse(dates.fmt(dt.date(1925, 1, 2))), dt.date(1925, 1, 2))
+
     def test_api_sets_the_date_and_ignores_typed_values(self):
         self.answer({"valid_until": "2027-06-30", "max_users": 8, "plan": "Gold"})
         resp = self.save(

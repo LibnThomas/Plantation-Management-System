@@ -159,3 +159,12 @@ def get_attr(obj, name):
 def cell(obj, name):
     """{{ record|cell:"pay_state" }} - a field shown as in the lists (coloured state chips, dates ...)."""
     return cell_value(obj, name)
+
+
+@register.filter
+def index(items, i):
+    """items|index:n -> items[n] ('' when out of range)."""
+    try:
+        return items[i]
+    except (IndexError, KeyError, TypeError):
+        return ""

@@ -32,7 +32,7 @@
 
   const mixType = () => (form.querySelector('input[name="mix_type"]:checked') || {}).value || "water";
   const jar = () => num($("tank_litres"));
-  const rounds = () => num($("rounds")) || 1;
+  const rounds = () => (mixType() === "dry" ? 1 : num($("rounds")) || 1);  // a dry mix is one batch
 
   // ---------------- rows ----------------
   const field = (row, name) => row.querySelector(`[name$="-${name}"]`);
@@ -49,6 +49,12 @@
   const purchaseOf = (row) => {
     const c = rowChem(row), id = (field(row, "purchase") || {}).value;
     return c && id ? c.purchases.find((x) => String(x.id) === String(id)) : null;
+  };
+  // dry mix: kg in the mix, and each fertilizer's share of what one plant gets
+  const dryTotal = () => liveRows().reduce((t, r) => t + (rowChem(r) && rowChem(r).kg ? num(field(r, "dose_qty")) : 0), 0);
+  const perPlant = (row) => {
+    const total = dryTotal(), dose = num($("mix_dose"));
+    return total && dose ? num(field(row, "dose_qty")) * dose / total : 0;
   };
   // the amount of a chemical for this mix, from its dosage
   function defaultAmount(c) {
@@ -75,15 +81,19 @@
     const c = rowChem(row);
     if (!c) return;
     const basis = basisOf(row), dose = num(field(row, "dose_qty"));
-    row.querySelector('[data-c="doselabel"]').textContent = basis === "batch" ? text.inBatch
+    const dry = mixType() === "dry";
+    row.querySelector('[data-c="doselabel"]').textContent = dry ? text.inMix : basis === "batch" ? text.inBatch
       : basis === "plant" ? text.perPlant : basis === "acre" ? text.perAcre
       : jar() ? fill(text.inJar, { jar: qtyFmt.format(jar()) }) : text.inJarNo;
-    row.querySelector('[data-c="calc"]').textContent = dose && autoQty(row) !== null ? fill(text.xRounds, { qty: q(dose, c.unit), n: qtyFmt.format(rounds()) }) : "";
+    row.querySelector('[data-c="calc"]').textContent = dry
+      ? (perPlant(row) ? fill(text.perPlantOf, { qty: q(round3(perPlant(row)), "kg") }) : "")
+      : dose && autoQty(row) !== null ? fill(text.xRounds, { qty: q(dose, c.unit), n: qtyFmt.format(rounds()) }) : "";
     const qty = num(field(row, "quantity"));
     row.querySelector('[data-c="cost"]').textContent = money.format(qty * num(field(row, "unit_cost")));
     const warn = row.querySelector('[data-c="warn"]'), p = purchaseOf(row);
     let msg = "";
-    if (p && qty > p.left + 1e-9) msg = fill(text.short, { left: q(Math.max(p.left, 0), c.unit) });
+    if (dry && !c.kg) msg = text.notKg;
+    else if (p && qty > p.left + 1e-9) msg = fill(text.short, { left: q(Math.max(p.left, 0), c.unit) });
     else if (qty > c.stock + 1e-9) msg = fill(text.shortStock, { left: q(c.stock, c.unit) });
     warn.textContent = msg;
     warn.hidden = !msg;
@@ -125,17 +135,23 @@
     if (mixType() === "water") {
       return jar() ? fill(text.waterSum, { jar: qtyFmt.format(jar()), n: qtyFmt.format(rounds()), total: qtyFmt.format(jar() * rounds()) }) : "";
     }
-    // dry mix: weight of one batch (kg / g / L shown per unit when units differ)
-    const byUnit = {};
-    for (const r of rows) byUnit[unitOf(r)] = (byUnit[unitOf(r)] || 0) + num(field(r, "dose_qty"));
-    const batch = Object.entries(byUnit).map(([u, x]) => q(x, u)).join(" + ");
-    const total = Object.entries(byUnit).map(([u, x]) => q(x * rounds(), u)).join(" + ");
-    const parts = [fill(text.drySum, { batch, n: qtyFmt.format(rounds()), total })];
-    const kg = byUnit.kg || 0, dose = num($("mix_dose")), packet = num($("packet_size"));
-    if (kg && dose) parts.push(fill(text.plantsSum, { dose: qtyFmt.format(dose), per: qtyFmt.format(Math.floor(kg / dose)), all: qtyFmt.format(Math.floor(kg * rounds() / dose)) }));
-    if (kg && packet) parts.push(fill(text.packetsSum, { n: qtyFmt.format(round3(kg * rounds() / packet)), size: qtyFmt.format(packet) }));
-    return parts.join(" · ");
+    return "";
   }
+
+  function drySummary(cost) {
+    const box = document.getElementById("drySummary");
+    if (!box) return;
+    const total = dryTotal(), dose = num($("mix_dose")), packet = num($("packet_size"));
+    if (mixType() !== "dry" || !liveRows().length) { box.innerHTML = ""; return; }
+    const cards = [[text.dryTotal, q(total, "kg")], [text.dryPerPlant, dose ? q(dose, "kg") : "–"],
+      [text.dryPlants, total && dose ? qtyFmt.format(Math.floor(total / dose)) : "–"],
+      [text.dryCost, text.currency + " " + money.format(cost)],
+      [text.dryCostKg, total ? text.currency + " " + money.format(cost / total) : "–"],
+      [text.dryCostPlant, total && dose ? text.currency + " " + money.format(cost / total * dose) : "–"]];
+    if (packet) cards.push([text.dryPackets, total ? qtyFmt.format(round3(total / packet)) + " × " + q(packet, "kg") : "–"]);
+    box.innerHTML = cards.map(([k, v]) => "<div><span>" + esc(k) + "</span><strong>" + esc(v) + "</strong></div>").join("");
+  }
+
 
   function totals() {
     let sum = 0;
@@ -143,6 +159,8 @@
     document.getElementById("chemTotal").textContent = text.currency + " " + money.format(sum);
     document.getElementById("chemEmpty").hidden = liveRows().length > 0;
     document.getElementById("mixSummary").textContent = summary();
+    drySummary(sum);
+    if (mixType() === "dry") for (const r of liveRows()) refresh(r);  // shares per plant change with the total
     return sum;
   }
   window.PMSChem = { total: totals };
@@ -155,6 +173,7 @@
   }
 
   function addRow(chem, amount) {
+    if (mixType() === "dry" && !chem.kg) return null;
     if (mixType() === "water" && !jar()) setNum($("tank_litres"), data.default_jar || 500);
     if (!num($("rounds"))) $("rounds").value = "1";
     const total = document.getElementById("id_chem-TOTAL_FORMS");
@@ -215,6 +234,7 @@
   for (const radio of form.querySelectorAll('input[name="mix_type"]')) {
     radio.addEventListener("change", () => {
       showMixType();
+      if (mixType() === "dry") $("rounds").value = "1";
       if (mixType() === "water" && !jar() && liveRows().length) setNum($("tank_litres"), data.default_jar || 500);
       for (const r of liveRows()) {
         const c = rowChem(r);
@@ -291,7 +311,9 @@
       if (used.has(String(c.id))) tags.push('<span class="badge text-bg-success"><i class="bi bi-check2"></i> ' + esc(text.added) + "</span>");
       else if (usual && c.type === usual) tags.push('<span class="badge text-bg-light border">' + esc(text.usual) + "</span>");
       if (!c.active) tags.push('<span class="badge text-bg-secondary">' + esc(text.inactive) + "</span>");
-      return '<button type="button" role="option" class="chem-opt' + (i === active ? " active" : "") + (used.has(String(c.id)) ? " used" : "") + '" data-id="' + c.id + '">'
+      const blocked = mixType() === "dry" && !c.kg;
+      if (blocked) tags.push('<span class="badge text-bg-warning">' + esc(text.kgOnly) + "</span>");
+      return '<button type="button" role="option" class="chem-opt' + (i === active ? " active" : "") + (used.has(String(c.id)) ? " used" : "") + '" data-id="' + c.id + '"' + (blocked ? " disabled" : "") + ">"
         + '<span class="d-flex justify-content-between gap-2"><strong>' + esc(c.name) + "</strong><span>" + tags.join(" ") + "</span></span>"
         + '<span class="small text-muted">' + esc(info(c)) + "</span></button>";
     }).join("") : '<div class="p-3 small text-muted">' + esc(text.noMatch) + "</div>";
@@ -332,23 +354,29 @@
     let html = '<div class="mix-head">' + esc([sel("operation_type"), sel("block"), $("date") ? $("date").value : "", $("mix_name").value].filter(Boolean).join(" · ")) + "</div>";
     if (!rows.length) return html + '<p class="mix-empty">' + esc(text.nothing) + "</p>";
     const dry = mixType() === "dry";
-    let head;
+    const subLine = (c, r) => '<span class="mix-sub-line"><span class="mix-type-name">' + esc(c.type_name) + "</span>"
+      + (c.dosage ? '<span class="mix-dosage">· ' + esc(c.dosage) + "</span>" : "")
+      + '<span class="mix-stock' + (c.stock < num(field(r, "quantity")) ? " low" : "") + '">· ' + esc(text.stock + ": " + q(c.stock, c.unit)) + "</span></span>";
     if (dry) {
-      const byUnit = {};
-      for (const r of rows) byUnit[unitOf(r)] = (byUnit[unitOf(r)] || 0) + num(field(r, "dose_qty"));
-      head = fill(text.dryHead, { batch: Object.entries(byUnit).map(([u, x]) => q(x, u)).join(" + "), n: qtyFmt.format(rounds()) });
-    } else {
-      head = jar() ? fill(text.jarHead, { jar: qtyFmt.format(jar()), n: qtyFmt.format(rounds()) }) : "";
+      // the whole mix, then what each plant gets of every fertilizer
+      const total = dryTotal(), dose = num($("mix_dose"));
+      html += '<div class="mix-rounds"><div class="mix-big">' + esc(fill(text.dryHead2, { total: q(total, "kg"), dose: dose ? q(dose, "kg") : "–" })) + "</div>"
+        + (total && dose ? '<div class="mix-sub">' + esc(fill(text.drySub, { plants: qtyFmt.format(Math.floor(total / dose)) })) + "</div>" : "") + "</div>";
+      html += '<h3 class="mix-h"><i class="bi bi-flower1"></i> ' + esc(text.eachPlant) + '</h3><ul class="mix-list">';
+      for (const r of rows) {
+        const c = rowChem(r), pp = perPlant(r);
+        html += '<li class="mix-item"><span class="mix-name">' + esc(c.name) + '</span><span class="mix-amt">' + esc(pp ? q(round3(pp), "kg") : "–") + "</span>"
+          + '<span class="mix-perplant">' + esc(fill(text.inTheMix, { qty: q(num(field(r, "dose_qty")), c.unit) })) + "</span>"
+          + subLine(c, r) + "</li>";
+      }
+      return html + "</ul>";
     }
-    const sub = summary();
-    if (head) html += '<div class="mix-rounds"><div class="mix-big">' + esc(head) + "</div>" + (dry && sub ? '<div class="mix-sub">' + esc(sub.split(" · ").slice(1).join(" · ")) + "</div>" : "") + "</div>";
-    html += '<h3 class="mix-h"><i class="bi ' + (dry ? "bi-bag" : "bi-droplet-half") + '"></i> ' + esc(dry ? text.intoBatch : text.intoJar) + '</h3><ul class="mix-list">';
+    if (jar()) html += '<div class="mix-rounds"><div class="mix-big">' + esc(fill(text.jarHead, { jar: qtyFmt.format(jar()), n: qtyFmt.format(rounds()) })) + "</div></div>";
+    html += '<h3 class="mix-h"><i class="bi bi-droplet-half"></i> ' + esc(text.intoJar) + '</h3><ul class="mix-list">';
     for (const r of rows) {
       const c = rowChem(r);
       html += '<li class="mix-item"><span class="mix-name">' + esc(c.name) + '</span><span class="mix-amt">' + esc(q(num(field(r, "dose_qty")), c.unit)) + "</span>"
-        + '<span class="mix-sub-line"><span class="mix-type-name">' + esc(c.type_name) + "</span>"
-        + (c.dosage ? '<span class="mix-dosage">· ' + esc(c.dosage) + "</span>" : "")
-        + '<span class="mix-stock' + (c.stock < num(field(r, "quantity")) ? " low" : "") + '">· ' + esc(text.stock + ": " + q(c.stock, c.unit)) + "</span></span></li>";
+        + subLine(c, r) + "</li>";
     }
     return html + "</ul>";
   }

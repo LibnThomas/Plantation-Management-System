@@ -12,13 +12,22 @@ from . import models as m
 
 
 class DateInput(forms.DateInput):
-    """Text box showing DD/MM/YY with a calendar pop-up (static/js/dates.js); typing also works."""
+    """Text box showing DD/MM/YY with a calendar pop-up (static/js/dates.js); typing also works.
+    full_year=True: DD/MM/YYYY (dates far ahead, e.g. a subscription end); a year two digits cannot give
+    back (2067) is always shown in full."""
 
     input_type = "text"
 
-    def __init__(self, attrs=None, **kw):
-        attrs = {"class": "pms-date", "placeholder": dates.PLACEHOLDER, "autocomplete": "off", **(attrs or {})}
-        super().__init__(attrs=attrs, format=dates.DISPLAY, **kw)
+    def __init__(self, attrs=None, full_year=False, **kw):
+        self.full_year = full_year
+        base = {"class": "pms-date", "autocomplete": "off"}
+        base["placeholder"] = dates.PLACEHOLDER_FULL if full_year else dates.PLACEHOLDER
+        if full_year:
+            base["data-full-year"] = "1"
+        super().__init__(attrs={**base, **(attrs or {})}, format=dates.DISPLAY, **kw)
+
+    def format_value(self, value):
+        return dates.fmt_input(value, self.full_year) or None
 
 
 class DMYDateField(forms.DateField):
@@ -320,10 +329,27 @@ def build_purchase_formset():
     )
 
 
+class ChemicalLineFormSet(BaseInlineFormSet):
+    mix_type = "water"  # set by the page from the entry's "How is it mixed?"
+
+    def clean(self):
+        super().clean()
+        if self.mix_type != "dry":
+            return
+        for f in self.forms:
+            d = getattr(f, "cleaned_data", None) or {}
+            chem = d.get("agri_input")
+            if chem and not d.get("DELETE") and not chem.is_kg:
+                raise forms.ValidationError(
+                    ui("Only fertilizers counted in kg can go into a dry mix: remove {name}.", name=chem.name)
+                )
+
+
 def build_chemical_formset():
     return inlineformset_factory(
         m.FieldOperation,
         m.FieldOperationInput,
+        formset=ChemicalLineFormSet,
         form=ChemicalLineForm,
         fields=ChemicalLineForm.Meta.fields,
         extra=0,

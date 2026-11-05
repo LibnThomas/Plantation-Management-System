@@ -139,7 +139,10 @@ class SubscriptionForm(StyledModelForm):
             "sub_api_field",
             "sub_api_interval_hours",
         ]
-        widgets = {"sub_valid_until": DateInput(), "sub_api_token": forms.PasswordInput(render_value=False)}
+        widgets = {
+            "sub_valid_until": DateInput(full_year=True),
+            "sub_api_token": forms.PasswordInput(render_value=False),
+        }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

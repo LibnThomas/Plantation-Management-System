@@ -33,6 +33,11 @@ class ModuleConfig:
     # the same attribute value, e.g. an operation shows only fertilizers of its usual type
     fk_narrow: tuple | None = None
     has_wage_history: bool = False
+    # total-row cells worked out from other totals, e.g. the overall ratio of total input / total output:
+    # {field: (numerator field, denominator field, multiplier)}
+    derived_totals: dict = field(default_factory=dict)
+    # fields that together mark a likely duplicate entry: saving one asks "Save anyway?" first
+    duplicate_fields: tuple = ()
     # only staff may add / edit / delete (drop-down lists and wages); everyone can view and export
     staff_edit: bool = False
     # False: records are only created from elsewhere (salary paid: from the payroll's edit page)
@@ -155,6 +160,7 @@ MODULES = [
         help_text="Day labourers who are not registered, entered only as a count (e.g. 10 cardamom pickers "
         "today) with their wage and morning / evening overtime. Generate Payroll pays them per gang leader. "
         "Registered employees are not counted here: mark their attendance instead.",
+        duplicate_fields=('date', 'job_type', 'gang_leader', 'block'),
     ),
     ModuleConfig(
         slug="wage-rates",
@@ -330,6 +336,7 @@ MODULES = [
         "picking job on the same date are fetched from Work Details - Individual and the Daily Labour Count, "
         "and the harvest per hour and per person is worked out in hours: 10 people x 8 h + 6 OT hours = 86 h; "
         "200 kg / 86 h = 2.33 kg an hour, 18.60 kg for one person's full day.",
+        duplicate_fields=('date', 'product', 'block', 'quantity'),
     ),
     ModuleConfig(
         slug="processing",
@@ -341,6 +348,7 @@ MODULES = [
             "date",
             "batch_no",
             "product",
+            "block",
             "process_type",
             "input_quantity",
             "output_quantity",
@@ -352,10 +360,17 @@ MODULES = [
             "remarks",
         ],
         search_fields=["batch_no", "output_grade", "remarks"],
-        filter_fields=["product", "process_type"],
+        filter_fields=["product", "block", "process_type"],
         sum_fields=["input_quantity", "output_quantity", "total_cost"],
+        # overall figures of all the batches shown (weighted by quantity, not an average of the rows)
+        derived_totals={
+            "conversion_ratio": ("input_quantity", "output_quantity", 1),
+            "recovery_percent": ("output_quantity", "input_quantity", 100),
+            "processing_cost": ("total_cost", "input_quantity", 1),  # average cost per kg of input
+        },
         help_text="Raw produce in, processed output out (e.g. green to dry cardamom). "
         "Ratio, recovery % and the batch's total processing cost (input kg x cost per kg) are calculated.",
+        duplicate_fields=('date', 'product', 'block', 'input_quantity', 'output_quantity'),
     ),
     ModuleConfig(
         slug="sales",
@@ -385,6 +400,7 @@ MODULES = [
         help_text="Produce sold: quantity, rate and buyer / auction centre. Enter the money as it comes in - "
         "all at once or in parts (e.g. 30 % first, 20 % later, the rest next day): each payment is kept with "
         "its received date, and the balance still to receive is shown.",
+        duplicate_fields=('date', 'product', 'quantity', 'rate', 'buyer'),
     ),
     ModuleConfig(
         slug="sale-receipts",
@@ -411,6 +427,7 @@ MODULES = [
         filter_fields=["category", "block"],
         sum_fields=["amount"],
         help_text="Every non-wage spend: fuel, electricity, equipment, transport, purchases...",
+        duplicate_fields=('date', 'category', 'amount', 'vendor'),
     ),
     ModuleConfig(
         slug="gang-leaders",

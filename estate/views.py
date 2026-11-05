@@ -146,7 +146,13 @@ def base_queryset(cfg):
 def totals_for(cfg, qs):
     if not cfg.sum_fields:
         return {}
-    return {k: (v or 0) for k, v in qs.aggregate(**{f: Sum(f) for f in cfg.sum_fields}).items()}
+    totals = {k: (v or 0) for k, v in qs.aggregate(**{f: Sum(f) for f in cfg.sum_fields}).items()}
+    for name, (top, bottom, times) in cfg.derived_totals.items():
+        # e.g. overall recovery % = total output x 100 / total input
+        totals[name] = (
+            (Decimal(totals[top]) * times / Decimal(totals[bottom])).quantize(Decimal("0.01")) if totals[bottom] else 0
+        )
+    return totals
 
 
 def filter_summary(request):
@@ -206,6 +212,19 @@ def crud_list(request, slug):
             "filter_widgets": filter_widgets,
             "has_totals": bool(totals),
             "total_cells": [totals.get(c["name"]) for c in columns],
+            # the visible-rows subtotal works these out the same way: "top,bottom,times" per column
+            "derived_cols": [
+                ",".join(
+                    [
+                        str(next(i for i, x in enumerate(columns) if x["name"] == cfg.derived_totals[c["name"]][0])),
+                        str(next(i for i, x in enumerate(columns) if x["name"] == cfg.derived_totals[c["name"]][1])),
+                        str(cfg.derived_totals[c["name"]][2]),
+                    ]
+                )
+                if c["name"] in cfg.derived_totals
+                else ""
+                for c in columns
+            ],
             "count": page.paginator.count,
             "active_filters": any(v for k, v in request.GET.items() if k != "page"),
             "per_page": per_page,
@@ -445,12 +464,16 @@ def crud_form(request, slug, pk=None):
             if instance
             else m.FieldOperationInput.objects.none(),
         )
+        lines.mix_type = (data or {}).get("mix_type") or getattr(instance, "mix_type", "water")
     if (
         request.method == "POST"
         and form.is_valid()
         and (history is None or history.is_valid())
         and (lines is None or lines.is_valid())
     ):
+        duplicates = None if request.POST.get("confirm_duplicate") else find_duplicates(cfg, form, instance)
+        if duplicates:  # looks like an entry already there: show it and save only after "Save anyway"
+            return _render_form(request, cfg, form, instance, history, FormClass, popup, lines, duplicates)
         try:
             with transaction.atomic():
                 obj = form.save(commit=False)
@@ -660,7 +683,42 @@ def _sale_edit_data(cfg, instance):
     return data
 
 
-def _render_form(request, cfg, form, instance, history, FormClass, popup, lines=None):
+def find_duplicates(cfg, form, instance=None, limit=5):
+    """Entries with the same values in the module's duplicate fields (same date, product, plot, quantity ...):
+    probably entered twice. Text is compared without case or outer spaces; an empty value matches empty."""
+    if not cfg.duplicate_fields:
+        return []
+    data, lookup = form.cleaned_data, {}
+    for name in cfg.duplicate_fields:
+        if name not in data:  # e.g. a field this form does not show
+            continue
+        value, field = data[name], cfg.model._meta.get_field(name)
+        if value in (None, ""):
+            lookup[f"{name}__isnull" if field.null else name] = True if field.null else ""
+        elif field.get_internal_type() in ("CharField", "TextField"):
+            lookup[f"{name}__iexact"] = str(value).strip()
+        else:
+            lookup[name] = value
+    if not lookup:
+        return []
+    qs = cfg.model.objects.filter(**lookup)
+    if instance is not None and instance.pk:
+        qs = qs.exclude(pk=instance.pk)
+    columns = columns_for(cfg.model, cfg.list_fields)[:8]
+    edit_url = _url_maker("estate:update", cfg.slug)
+    return [
+        {
+            "cells": [(c["label"], cell_value(o, c["name"])) for c in columns],
+            "url": edit_url(o.pk),
+            "added": o.created_at,
+        }
+        for o in with_related(cfg.model, [f for f in cfg.duplicate_fields if cfg.model._meta.get_field(f).is_relation])
+        .filter(pk__in=qs.values("pk"))
+        .order_by("-id")[:limit]
+    ]
+
+
+def _render_form(request, cfg, form, instance, history, FormClass, popup, lines=None, duplicates=None):
     computed = []
     if instance and cfg.model not in (m.Harvest, m.SalaryPayment, m.Sale):  # these show live figures instead
         computed = [
@@ -680,6 +738,7 @@ def _render_form(request, cfg, form, instance, history, FormClass, popup, lines=
             "computed": computed,
             "history": history,
             "lines": lines,
+            "duplicates": duplicates,
             "skip_fields": MIX_FIELDS if cfg.model is m.FieldOperation and lines is not None else (),
             "form_data": {
                 **_form_context_data(cfg, FormClass),
@@ -726,6 +785,7 @@ def _chemicals_data(cfg, instance, lines):
                 "id": a.pk,
                 "name": a.name,
                 "unit": a.unit_name,
+                "kg": a.is_kg,
                 "type": a.input_type_id,
                 "type_name": str(a.input_type) if a.input_type_id else "",
                 "active": a.is_active,

@@ -68,9 +68,9 @@
 <div class="sub-banner text-center {% if LICENCE.state == 'expired' %}text-bg-danger{% elif LICENCE.state == 'grace' %}text-bg-danger{% else %}text-bg-warning{% endif %}">
   <i class="bi bi-shield-exclamation"></i>
   {% if LICENCE.state == 'expired' %}{% t "The subscription has ended. The app is read-only: you can view and export, but not save. Your data is safe." %}
-  {% elif LICENCE.state == 'grace' %}{% t "Payment pending: the subscription ended on {date}. The app becomes read-only on {ro}." date=LICENCE.valid_until|date:"d/m/y" ro=LICENCE.read_only_from|date:"d/m/y" %}
+  {% elif LICENCE.state == 'grace' %}{% t "Payment pending: the subscription ended on {date}. The app becomes read-only on {ro}." date=LICENCE.valid_until|date:"d/m/Y" ro=LICENCE.read_only_from|date:"d/m/Y" %}
   {% elif LICENCE.is_trial %}{% t "Free trial: {n} days left." n=LICENCE.days_left %}
-  {% else %}{% t "The subscription ends on {date} ({n} days left). Please renew." date=LICENCE.valid_until|date:"d/m/y" n=LICENCE.days_left %}{% endif %}
+  {% else %}{% t "The subscription ends on {date} ({n} days left). Please renew." date=LICENCE.valid_until|date:"d/m/Y" n=LICENCE.days_left %}{% endif %}
   {% if user.is_superuser %}<a class="btn btn-sm btn-light py-0 ms-2" href="{% url 'core:app_settings' %}?tab=subscription">{% t "Renew" %}</a>{% endif %}
 </div>
 {% endif %}

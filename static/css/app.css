@@ -383,3 +383,15 @@ html.app-kb body { padding-bottom: var(--kb, 0px); }
 .mix-item .mix-stock { font-size: 1.15rem; font-weight: 700; color: #1d2b22; }
 .mix-item .mix-stock.low { color: #c03433; }
 .mix-name { font-size: 1.35rem; font-weight: 700; }
+.dry-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .5rem; }
+.dry-sum > div { background: #fff; border: 1px solid #dfe8e2; border-radius: .6rem; padding: .5rem .7rem; }
+.dry-sum span { display: block; font-size: .72rem; color: #6c7a71; text-transform: uppercase; letter-spacing: .03em; }
+.dry-sum strong { font-size: 1.1rem; }
+.chem-opt:disabled { opacity: .55; cursor: not-allowed; }
+.mix-perplant { grid-column: 2; text-align: right; color: #6c7a71; font-size: .95rem; }
+/* duplicate-entry warning on the add / edit forms */
+.dup-list { display: grid; gap: .4rem; }
+.dup-item { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; padding: .5rem .7rem; background: #fff; border: 1px solid #f0d58a;
+  border-radius: .5rem; color: inherit; text-decoration: none; font-size: .88rem; }
+.dup-item:hover { background: #fffaf0; color: inherit; }
+.dup-item small { display: block; font-size: .7rem; color: #8a7a52; text-transform: uppercase; letter-spacing: .02em; }

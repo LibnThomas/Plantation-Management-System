@@ -34,7 +34,7 @@
       <input type="radio" class="btn-check" name="mix_type" id="mixType_{{ value }}" value="{{ value }}" autocomplete="off"{% if form.mix_type.value == value %} checked{% endif %}>
       <label class="btn btn-outline-primary" for="mixType_{{ value }}">
         <i class="bi {% if value == 'water' %}bi-droplet-half{% else %}bi-bag{% endif %}"></i>
-        <span><strong>{{ label }}</strong><small>{% if value == 'water' %}{% t "spray / drench: amounts per jar of water" %}{% else %}{% t "manure / fertilizer blend: amounts per batch, given per plant" %}{% endif %}</small></span>
+        <span><strong>{{ label }}</strong><small>{% if value == 'water' %}{% t "spray / drench: amounts per jar of water" %}{% else %}{% t "kg fertilizers mixed together, given per plant" %}{% endif %}</small></span>
       </label>
       {% endfor %}
     </div>
@@ -47,16 +47,19 @@
       <div class="form-text">{{ form.tank_litres.help_text }}</div>
     </div>
   </div>
-  <div class="row g-2 mb-3" data-mix-only="dry" hidden>
-    <div class="col-6 col-md-4">
-      <label class="form-label small fw-semibold mb-1" for="{{ form.mix_dose.id_for_label }}">{{ form.mix_dose.label }}</label>
-      {{ form.mix_dose }}
-      <div class="form-text">{{ form.mix_dose.help_text }}</div>
-    </div>
-    <div class="col-6 col-md-4">
-      <label class="form-label small fw-semibold mb-1" for="{{ form.packet_size.id_for_label }}">{{ form.packet_size.label }}</label>
-      {{ form.packet_size }}
-      <div class="form-text">{{ form.packet_size.help_text }}</div>
+  <div class="mb-3" data-mix-only="dry" hidden>
+    <div class="alert alert-light border small py-2 mb-2"><i class="bi bi-info-circle"></i> {% t "Dry mix: add each fertilizer (kg only) and how many kg went into the mix. The total, the mix per plant and its cost are worked out." %}</div>
+    <div class="row g-2">
+      <div class="col-6 col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.mix_dose.id_for_label }}">{{ form.mix_dose.label }}</label>
+        {{ form.mix_dose }}
+        <div class="form-text">{{ form.mix_dose.help_text }}</div>
+      </div>
+      <div class="col-6 col-md-4">
+        <label class="form-label small fw-semibold mb-1" for="{{ form.packet_size.id_for_label }}">{{ form.packet_size.label }}</label>
+        {{ form.packet_size }}
+        <div class="form-text">{{ form.packet_size.help_text }}</div>
+      </div>
     </div>
   </div>
 
@@ -68,9 +71,12 @@
   </div>
   <div class="text-muted small border rounded p-3 text-center bg-body" id="chemEmpty" hidden><i class="bi bi-info-circle"></i> {% t "No fertilizer / chemical added. Search above to add one (leave empty for work like weeding)." %}</div>
 
-  {# 4. rounds, name, totals #}
+  {# 4. dry mix: what the mix comes to #}
+  <div class="dry-sum mt-2" id="drySummary" data-mix-only="dry" hidden></div>
+
+  {# 5. rounds, name, totals #}
   <div class="row g-2 mt-2 align-items-end">
-    <div class="col-6 col-md-3">
+    <div class="col-6 col-md-3" data-mix-only="water">
       <label class="form-label small fw-semibold mb-1" for="{{ form.rounds.id_for_label }}">{{ form.rounds.label }}</label>
       {{ form.rounds }}
     </div>
@@ -78,12 +84,12 @@
       <label class="form-label small fw-semibold mb-1" for="{{ form.mix_name.id_for_label }}">{{ form.mix_name.label }}</label>
       {{ form.mix_name }}
     </div>
-    <div class="col-12 col-md-5 text-md-end small">
-      <div id="mixSummary" class="text-muted"></div>
+    <div class="col-12 col-md-5 ms-auto text-md-end small">
+      <div id="mixSummary" class="text-muted" data-mix-only="water"></div>
       <div>{% t "Fertilizer / chemical cost" %}: <strong id="chemTotal">0</strong></div>
     </div>
   </div>
-  <div class="form-text">{{ form.rounds.help_text }}. {% t "Packed for later (e.g. manure in 20 kg packets)? Count each batch you made, and enter the packet size above." %}</div>
+  <div class="form-text" data-mix-only="water">{{ form.rounds.help_text }}.</div>
   <template id="chemTemplate">{% with f=lines.empty_form %}{% include "estate/_chem_row.html" %}{% endwith %}</template>
 </div>
 
@@ -123,5 +129,20 @@
   "intoJar": "{% filter escapejs %}{% t 'Put into each jar' %}{% endfilter %}",
   "intoBatch": "{% filter escapejs %}{% t 'Put into each batch' %}{% endfilter %}",
   "nothing": "{% filter escapejs %}{% t 'Add fertilizers / chemicals first.' %}{% endfilter %}",
+  "kgOnly": "{% filter escapejs %}{% t 'kg only' %}{% endfilter %}",
+  "notKg": "{% filter escapejs %}{% t 'Only fertilizers counted in kg can go into a dry mix: remove this one.' %}{% endfilter %}",
+  "inMix": "{% filter escapejs %}{% t 'Quantity mixed' %}{% endfilter %}",
+  "perPlantOf": "{% filter escapejs %}{% t '{qty} per plant' %}{% endfilter %}",
+  "inTheMix": "{% filter escapejs %}{% t '{qty} in the mix' %}{% endfilter %}",
+  "dryTotal": "{% filter escapejs %}{% t 'Total mix' %}{% endfilter %}",
+  "dryPerPlant": "{% filter escapejs %}{% t 'Mix per plant' %}{% endfilter %}",
+  "dryPlants": "{% filter escapejs %}{% t 'Plants covered' %}{% endfilter %}",
+  "dryCost": "{% filter escapejs %}{% t 'Cost of the mix' %}{% endfilter %}",
+  "dryCostKg": "{% filter escapejs %}{% t 'Cost per kg of mix' %}{% endfilter %}",
+  "dryCostPlant": "{% filter escapejs %}{% t 'Cost per plant' %}{% endfilter %}",
+  "dryPackets": "{% filter escapejs %}{% t 'Packets' %}{% endfilter %}",
+  "dryHead2": "{% filter escapejs %}{% t 'Dry mix · {total} · {dose} per plant' %}{% endfilter %}",
+  "drySub": "{% filter escapejs %}{% t 'covers {plants} plants' %}{% endfilter %}",
+  "eachPlant": "{% filter escapejs %}{% t 'Each plant gets' %}{% endfilter %}",
   "currency": "{{ CURRENCY|escapejs }}"
 }</script>

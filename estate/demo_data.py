@@ -235,6 +235,7 @@ class Generator:
                         date=d + dt.timedelta(days=1 + k * 3),
                         product=p,
                         process_type=process,
+                        block=block,  # the plot this harvest came from
                         input_quantity=qty + ot_qty,
                         output_quantity=(qty * recovery).quantize(D("0.1")),
                         processing_cost=_r(1.5, 7).quantize(D("0.01")),  # per kg of input

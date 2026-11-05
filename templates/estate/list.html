@@ -56,7 +56,7 @@
   <div class="table-responsive table-scroll">
     <table class="table table-hover table-sm table-data mb-0 align-middle">
       <thead><tr>
-        {% for c in columns %}<th class="{% if c.numeric %}num{% endif %}">{{ c.label }}</th>{% endfor %}
+        {% for c in columns %}<th class="{% if c.numeric %}num{% endif %}"{% with d=derived_cols|index:forloop.counter0 %}{% if d %} data-derived="{{ d }}"{% endif %}{% endwith %}>{{ c.label }}</th>{% endfor %}
         <th class="text-end no-print">{% t "Actions" %}</th>
       </tr></thead>
       <tbody>{% t 'Edit' as t_edit %}{% t 'Delete' as t_delete %}{% t 'Profile' as t_profile %}{% t 'Payslip' as t_payslip %}
@@ -79,7 +79,7 @@
       </tbody>
       {% if has_totals and rows %}
       <tfoot><tr>
-        {% for t in total_cells %}<td class="num">{% if forloop.first and t is None %}{% t "Total (all filtered)" %}{% elif t is not None %}{{ t|num }}{% endif %}</td>{% endfor %}
+        {% for t in total_cells %}<td class="num">{% if forloop.first and t is None %}{% t "Total (all filtered)" %}{% elif t is not None %}{% with d=derived_cols|index:forloop.counter0 %}{% if d %}<span title="{% t 'Overall, from the totals' %}">{{ t|num }}{% if d|slice:"-3:" == "100" %} %{% endif %}</span>{% else %}{{ t|num }}{% endif %}{% endwith %}{% endif %}</td>{% endfor %}
         <td class="no-print"></td>
       </tr></tfoot>
       {% endif %}

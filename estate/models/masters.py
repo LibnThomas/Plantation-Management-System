@@ -119,6 +119,7 @@ class Block(TimeStampedModel):
 
 
 DOSE_BASES = [("water", "per litres of water"), ("plant", "per plant"), ("acre", "per acre")]
+KG_NAMES = {"kg", "kgs", "kilogram", "kilograms", "kilo", "kilos"}
 # a field-work line can also be an amount in one batch of a dry mix
 LINE_BASES = [*DOSE_BASES, ("batch", "in one batch (dry mix)")]
 
@@ -199,6 +200,11 @@ class AgriInput(TimeStampedModel):
             if getattr(self, name) is None:  # left empty on the form
                 setattr(self, name, 0)
         super().save(*args, **kwargs)
+
+    @property
+    def is_kg(self):
+        """Only fertilizers counted in kg go into a dry mix (no water)."""
+        return self.unit_name.strip().lower() in KG_NAMES
 
     @property
     def unit_name(self):

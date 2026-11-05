@@ -87,9 +87,9 @@
       <span class="badge {% if s.state == 'active' or s.state == 'trial' %}text-bg-success{% elif s.state == 'expiring' %}text-bg-warning{% else %}text-bg-danger{% endif %}">{{ state_label }}</span>
     </div>
     <table class="table table-sm mb-3">
-      <tr><th class="fw-normal text-muted">{% t "Valid till" %}</th><td class="fw-semibold">{{ s.valid_until|date:"d/m/y" }}{% if s.days_left >= 0 %} <span class="text-muted small fw-normal">({% t "{n} days left" n=s.days_left %})</span>{% endif %}</td></tr>
+      <tr><th class="fw-normal text-muted">{% t "Valid till" %}</th><td class="fw-semibold">{{ s.valid_until|date:"d/m/Y" }}{% if s.days_left >= 0 %} <span class="text-muted small fw-normal">({% t "{n} days left" n=s.days_left %})</span>{% endif %}</td></tr>
       <tr><th class="fw-normal text-muted">{% t "Updated by" %}</th><td>{% if app.sub_api_enabled or not manual_allowed %}<i class="bi bi-cloud-check"></i> {% t "API (automatic)" %}{% elif app.sub_valid_until %}<i class="bi bi-person-gear"></i> {% t "Administrator (manual)" %}{% else %}{% t "Free trial" %}{% endif %}</td></tr>
-      <tr><th class="fw-normal text-muted">{% t "Read-only from" %}</th><td>{{ s.read_only_from|date:"d/m/y" }}</td></tr>
+      <tr><th class="fw-normal text-muted">{% t "Read-only from" %}</th><td>{{ s.read_only_from|date:"d/m/Y" }}</td></tr>
       <tr><th class="fw-normal text-muted">{% t "Users" %}</th><td>{{ users_used }}{% if s.max_users %} / {{ s.max_users }}{% else %} · {% t "no limit" %}{% endif %} <span class="text-muted small">({% t "administrators not counted" %})</span></td></tr>
       <tr><th class="fw-normal text-muted">{% t "Installation ID" %}</th><td><code class="fs-6">{{ app.install_id }}</code></td></tr>
       {% if app.sub_api_checked_at %}<tr><th class="fw-normal text-muted">{% t "Last API check" %}</th><td>{{ app.sub_api_checked_at|date:"d/m/y H:i" }}<div class="small {% if app.sub_api_ok_at == app.sub_api_checked_at %}text-success{% else %}text-danger{% endif %}">{{ app.sub_api_message }}</div>

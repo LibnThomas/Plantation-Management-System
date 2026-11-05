@@ -499,6 +499,50 @@ class PageTests(TestCase):
         for url in urls:
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
+    def test_duplicate_entries_ask_before_saving(self):
+        cat = lookup(m.ExpenseCategory)
+        data = {"date": "01/11/26", "category": cat.pk, "description": "Diesel", "vendor": "Pump ", "amount": "1500"}
+        self.assertEqual(self.client.post("/m/expenses/add/", data).status_code, 302)
+        # the same again (vendor typed in another case): warned, nothing saved
+        r = self.client.post("/m/expenses/add/", {**data, "vendor": "pump", "description": "Diesel again"})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Not a duplicate - save anyway")
+        self.assertEqual(m.Expense.objects.count(), 1)
+        # accepted: saved
+        r = self.client.post("/m/expenses/add/", {**data, "confirm_duplicate": "1"})
+        self.assertEqual((r.status_code, m.Expense.objects.count()), (302, 2))
+        # another amount is not a duplicate; editing an entry does not match itself
+        self.assertEqual(self.client.post("/m/expenses/add/", {**data, "amount": "1600"}).status_code, 302)
+        e = m.Expense.objects.get(amount=D(1600))
+        self.assertEqual(self.client.post(f"/m/expenses/{e.pk}/edit/", {**data, "amount": "1600"}).status_code, 302)
+        # harvest: same date, product, plot and quantity
+        prod = m.Product.objects.create(name="Dup crop")
+        h = {"date": "01/11/26", "product": prod.pk, "quantity": "120"}
+        self.assertEqual(self.client.post("/m/harvests/add/", h).status_code, 302)
+        self.assertContains(self.client.post("/m/harvests/add/", h), "This looks like an entry that is already saved.")
+
+    def test_processing_list_overall_ratio_and_recovery(self):
+        prod = m.Product.objects.create(name="Green cardamom")
+        for i, o in ((100, 25), (300, 60)):
+            m.ProcessingBatch.objects.create(
+                product=prod, process_type=lookup(m.ProcessType), input_quantity=D(i), output_quantity=D(o)
+            )
+        r = self.client.get("/m/processing/")
+        cells = r.context["total_cells"]
+        cols = [c["name"] for c in r.context["columns"]]
+        # 400 in, 85 out: ratio 4.71 and recovery 21.25 % (not the average of the rows' 4.0 / 5.0 and 25 / 20)
+        self.assertEqual(cells[cols.index("conversion_ratio")], D("4.71"))
+        self.assertEqual(cells[cols.index("recovery_percent")], D("21.25"))
+        self.assertContains(r, "21.25 %")
+        # one plot only
+        plot = m.Block.objects.create(name="Thukkupalam")
+        m.ProcessingBatch.objects.filter(input_quantity=D(100)).update(block=plot)
+        r = self.client.get(f"/m/processing/?block={plot.pk}")
+        self.assertEqual(r.context["count"], 1)
+        cells = r.context["total_cells"]
+        self.assertEqual(cells[cols.index("recovery_percent")], D("25.00"))
+        self.assertContains(self.client.get("/m/processing/add/"), 'name="block"')
+
     def test_chemical_page_purchases_and_field_work_chemicals(self):
         kg = lookup(m.Unit)
         r = self.client.post(
@@ -579,6 +623,31 @@ class PageTests(TestCase):
         r = self.client.post(f"/m/field-operations/{op.pk}/edit/", {**edit, "chem-0-purchase": bad.pk})
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "This purchase is of another fertilizer / chemical.")
+        # dry mix: kg fertilizers only, the whole quantity mixed is one batch
+        ml, _ = m.Unit.objects.get_or_create(name="ml")
+        spray = m.AgriInput.objects.create(name="Spray ml", unit=ml)
+        npk.unit, _ = m.Unit.objects.get_or_create(name="kg")
+        npk.save()
+        dry = {
+            **data,
+            "mix_type": "dry",
+            "rounds": "4",
+            "mix_dose": "2",
+            "chem-0-agri_input": spray.pk,
+            "chem-0-purchase": "",
+            "chem-0-dose_basis": "batch",
+            "chem-0-dose_qty": "5",
+        }
+        r = self.client.post("/m/field-operations/add/", dry)
+        self.assertContains(r, "Only fertilizers counted in kg can go into a dry mix")
+        r = self.client.post(
+            "/m/field-operations/add/",
+            {**dry, "chem-0-agri_input": npk.pk, "chem-0-dose_qty": "50", "chem-0-unit_cost": "10"},
+        )
+        self.assertEqual(r.status_code, 302)
+        mix = m.FieldOperation.objects.latest("id")
+        self.assertEqual((mix.mix_type, mix.rounds, mix.tank_litres, mix.input_cost), ("dry", D(1), D(0), D(500)))
+        self.assertEqual(mix.chemicals.get().quantity, D(50))
         # the line's edit link goes to its field-work entry; the list of chemicals used opens
         r = self.client.get(f"/m/chemical-use/{line.pk}/edit/")
         self.assertRedirects(r, f"/m/field-operations/{op.pk}/edit/", fetch_redirect_response=False)

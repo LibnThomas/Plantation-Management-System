@@ -24,7 +24,13 @@
     const date = new Date(y, m - 1, d);
     return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? date : null;
   }
-  const format = (date) => date ? `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${pad(date.getFullYear() % 100)}` : "";
+  // DD/MM/YY; the full year when asked for (data-full-year boxes) or when two digits would read back as
+  // another century (2067 -> "67" would be 1967)
+  const format = (date, full) => {
+    if (!date) return "";
+    const y = date.getFullYear(), two = fullYear(y % 100) === y;
+    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${full || !two ? y : pad(y % 100)}`;
+  };
   const iso = (date) => date ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` : "";
 
   window.pmsDate = {
@@ -42,10 +48,10 @@
       disableMobile: true,                           // the phone's own picker would show another format
       locale: { firstDayOfWeek: 0 },                 // weeks start on Sunday
       parseDate: (text) => parse(text) || undefined,
-      formatDate: (date) => format(date),
+      formatDate: (date) => format(date, input.dataset.fullYear),
       onClose: (_, __, fp) => {                      // tidy what was typed: 1/2/2026 -> 01/02/26
         const date = parse(fp.input.value);
-        if (date) fp.input.value = format(date);
+        if (date) fp.input.value = format(date, input.dataset.fullYear);
       },
     });
   }
