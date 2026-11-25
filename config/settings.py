@@ -116,6 +116,25 @@ else:
         "default": {**_pg, "NAME": env("DB_NAME", "plantation_db")},
         "demo": {**_pg, "NAME": env("DEMO_DB_NAME", env("DB_NAME", "plantation_db") + "_demo")},
     }
+
+# App Settings > Database can point the real data at another PostgreSQL database (kept in
+# database.local.json, see config/dbswitch.py). If it cannot be reached, the .env database is used.
+from config import dbswitch  # noqa: E402
+
+DB_ENV = {k: DATABASES["default"].get(k, "") for k in dbswitch.KEYS}  # what .env says, for the settings page
+DB_SOURCE, DB_SWITCH_ERROR = "env", ""
+DB_SWITCH_ALLOWED = env_bool("DB_SWITCH_ALLOWED", True) and not env_bool("PMS_MOBILE", False)
+DB_SWITCH_DIR = BASE_DIR  # where database.local.json is kept
+_chosen = dbswitch.load(DB_SWITCH_DIR) if DB_SWITCH_ALLOWED else None
+if _chosen:
+    _ok, DB_SWITCH_ERROR = dbswitch.check(_chosen, timeout=4)
+    if _ok:
+        DATABASES["default"] = {
+            "ENGINE": "django.db.backends.postgresql",
+            **{k: v for k, v in _chosen.items() if v},
+            "CONN_MAX_AGE": 60,
+        }
+        DB_SOURCE = "chosen"
 DATABASE_ROUTERS = ["core.dbrouter.PMSRouter"]
 
 AUTH_PASSWORD_VALIDATORS = [

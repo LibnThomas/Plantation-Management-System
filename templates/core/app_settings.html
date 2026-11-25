@@ -156,6 +156,55 @@ Authorization: Bearer &lt;token&gt;
   </div></div></div>
 </div>
 
+{% elif tab == "database" %}
+<div class="row g-3">
+  <div class="col-lg-5"><div class="card h-100"><div class="card-body">
+    <h6><i class="bi bi-database-check"></i> {% t "Database in use" %}</h6>
+    <div class="fs-6 fw-semibold mb-1">{{ db_running }}</div>
+    <div class="mb-3">{% if db_source == "chosen" %}<span class="badge text-bg-primary">{% t "Chosen here" %}</span>{% else %}<span class="badge text-bg-secondary">{% t "From .env" %}</span>{% endif %}</div>
+    {% if db_error %}<div class="alert alert-danger small py-2"><i class="bi bi-exclamation-octagon"></i> {% t "The chosen database {db} could not be reached when the app started, so the database in .env is used: {error}" db=db_saved error=db_error %}</div>
+    {% elif db_pending and not db_restarting %}<div class="alert alert-warning small py-2"><i class="bi bi-arrow-repeat"></i> {% if db_saved %}{% t "Saved: {db}. Restart the app to use it." db=db_saved %}{% else %}{% t "Saved: the database in .env. Restart the app to use it." %}{% endif %}</div>{% endif %}
+    <table class="table table-sm small mb-3"><tbody>
+      <tr><th class="fw-normal text-muted">{% t "Database in .env" %}</th><td>{{ db_env }}</td></tr>
+      {% if db_saved %}<tr><th class="fw-normal text-muted">{% t "Chosen here" %}</th><td>{{ db_saved }}</td></tr>{% endif %}
+    </tbody></table>
+    {% if db_saved %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="tab" value="database">
+      <button class="btn btn-outline-secondary" name="action" value="db_env"><i class="bi bi-arrow-counterclockwise"></i> {% t "Use the database in .env again" %}</button>
+    </form>{% endif %}
+    <hr>
+    <div class="small text-muted">{% t "Each database keeps its own entries, users and settings. Nothing is copied or deleted when you switch, and you can switch back at any time. Take a backup first (Security & backup)." %} {% t "Demo mode keeps using its own sample database." %}</div>
+  </div></div></div>
+  <div class="col-lg-7"><form method="post" class="card h-100" autocomplete="off">{% csrf_token %}<div class="card-body">
+    <input type="hidden" name="tab" value="database">
+    <h6><i class="bi bi-plug"></i> {% t "Use another database" %}</h6>
+    <p class="small text-muted">{% t "Give the PostgreSQL database name and password. Empty boxes use the values in .env. Test first; switching creates the app's tables in a new database." %}</p>
+    {% for e in db_form.non_field_errors %}<div class="alert alert-danger py-2 small">{{ e }}</div>{% endfor %}
+    <div class="row g-3">
+      {% with f=db_form.NAME %}<div class="col-md-6">{% include "core/_field.html" %}</div>{% endwith %}
+      {% with f=db_form.PASSWORD %}<div class="col-md-6">{% include "core/_field.html" %}</div>{% endwith %}
+      {% with f=db_form.USER %}<div class="col-md-4">{% include "core/_field.html" %}</div>{% endwith %}
+      {% with f=db_form.HOST %}<div class="col-md-5">{% include "core/_field.html" %}</div>{% endwith %}
+      {% with f=db_form.PORT %}<div class="col-md-3">{% include "core/_field.html" %}</div>{% endwith %}
+    </div>
+    {% if db_report %}
+    <div class="alert {% if db_report.ok %}alert-success{% else %}alert-danger{% endif %} small mt-3 mb-0" id="dbReport">
+      {% if db_report.ok %}
+        <div class="fw-semibold"><i class="bi bi-check-circle"></i> {% t "Connected to {db}." db=db_report.label %}</div>
+        {% if db_report.has_tables %}{% t "It already has the app's tables: {n} entries, {u} users. Switching uses its own data and users." n=db_report.entries u=db_report.users %}
+        {% else %}{% t "It is empty: switching creates the app's tables, brings this estate's settings and adds you as administrator." %}{% endif %}
+        {% if db_report.error %}<div class="text-danger">{{ db_report.error }}</div>{% endif %}
+      {% else %}
+        <div class="fw-semibold"><i class="bi bi-x-circle"></i> {% t "Could not connect to {db}." db=db_report.label %}</div>
+        <div>{{ db_report.error }}</div>
+      {% endif %}
+    </div>{% endif %}
+  </div><div class="card-footer bg-white d-flex flex-wrap gap-2">
+    <button class="btn btn-outline-primary" name="action" value="db_test"><i class="bi bi-plug"></i> {% t "Test connection" %}</button>
+    <button class="btn btn-primary" name="action" value="db_switch"><i class="bi bi-arrow-left-right"></i> {% t "Save and switch" %}</button>
+  </div></form></div>
+</div>
+
 {% elif tab == "activity" %}
 <div class="card mb-3"><div class="card-body py-2">
   <form method="get" class="row g-2 align-items-end"><input type="hidden" name="tab" value="activity">

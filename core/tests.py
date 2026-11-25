@@ -320,3 +320,130 @@ class SubscriptionApiTests(Base):
             self.assertNotEqual(app.sub_valid_until, dt.date(2099, 12, 31))  # typing is ignored
             self.client.get("/")  # the API is always on and uses the server's URL
             self.assertEqual(AppSettings.load().sub_valid_until, dt.date(2027, 2, 28))
+
+
+# ---------------------------------------------------------------------------
+# App Settings > Database: another PostgreSQL database for the real data
+# ---------------------------------------------------------------------------
+import tempfile  # noqa: E402
+import unittest  # noqa: E402
+import uuid  # noqa: E402
+
+from config import dbswitch  # noqa: E402
+
+from . import dbtarget  # noqa: E402
+
+POSTGRES = settings.DATABASES["default"]["ENGINE"].endswith("postgresql")
+
+
+def _admin_conn():
+    import psycopg
+
+    env = settings.DB_ENV
+    return psycopg.connect(
+        dbname="postgres",
+        user=env["USER"],
+        password=env["PASSWORD"],
+        host=env["HOST"],
+        port=env["PORT"],
+        autocommit=True,
+    )
+
+
+@unittest.skipUnless(POSTGRES, "needs PostgreSQL")
+class DatabaseSwitchTests(Base):
+    def setUp(self):
+        super().setUp()
+        # the page opens its own connection to the other database while the test runs
+        cls, before = type(self), type(self).databases
+        cls.databases = {*before, dbtarget.ALIAS}
+        self.addCleanup(setattr, cls, "databases", before)
+        self.dir = tempfile.mkdtemp()
+        self.name = f"pms_switch_{uuid.uuid4().hex[:8]}"
+        with _admin_conn() as c:
+            c.execute(f'create database "{self.name}"')
+        self.addCleanup(self._drop)
+        AppSettings.objects.filter(pk=AppSettings.load().pk).update(estate_name="Kumbalamthanam Estate")
+        self.settings_ctx = override_settings(DB_SWITCH_DIR=self.dir)
+        self.settings_ctx.enable()
+        self.addCleanup(self.settings_ctx.disable)
+        self.client.force_login(self.admin)
+
+    def _drop(self):
+        with _admin_conn() as c:
+            c.execute(f'drop database if exists "{self.name}" with (force)')
+
+    def post(self, **data):
+        return self.client.post("/settings/app/", {"tab": "database", **data}, follow=True)
+
+    def test_test_switch_and_back(self):
+        page = self.client.get("/settings/app/?tab=database")
+        self.assertContains(page, "Use another database")
+        self.assertContains(page, settings.DB_ENV["NAME"])
+        # a wrong password: told why, nothing saved
+        r = self.post(action="db_test", NAME=self.name, PASSWORD="wrong-password")
+        self.assertContains(r, "Could not connect")
+        self.assertIsNone(dbswitch.load(self.dir))
+        # empty boxes = .env values; the new database is empty
+        r = self.post(action="db_test", NAME=self.name)
+        self.assertContains(r, "It is empty")
+        r = self.post(action="db_switch", NAME=self.name)
+        self.assertContains(r, "Switched to")
+        saved = dbswitch.load(self.dir)
+        self.assertEqual((saved["NAME"], saved["PASSWORD"]), (self.name, settings.DB_ENV["PASSWORD"]))
+        self.assertContains(r, "Restart the app to use it")
+        # the new database has the tables, this estate's settings and the administrator (same password)
+        cfg = {**saved}
+        info = dbtarget.inspect(cfg)
+        self.assertTrue(info["has_tables"])
+        with dbswitch.connect(cfg) as c:
+            name = c.execute("select estate_name from core_appsettings").fetchone()[0]
+            user = c.execute("select username, password, is_superuser from auth_user").fetchall()
+            employees = c.execute("select count(*) from estate_employee").fetchone()[0]
+            labels = c.execute("select count(*) from core_label").fetchone()[0]
+        self.assertEqual(name, "Kumbalamthanam Estate")
+        self.assertEqual(user, [(self.admin.username, self.admin.password, True)])
+        self.assertEqual(employees, 0)
+        self.assertGreater(labels, 0)
+        # a second switch to it: it already has tables, nothing is copied again
+        r = self.post(action="db_test", NAME=self.name)
+        self.assertContains(r, "It already has the app")
+        # back to .env
+        r = self.post(action="db_env")
+        self.assertContains(r, "Back to the database in .env")
+        self.assertIsNone(dbswitch.load(self.dir))
+
+    def test_start_up_falls_back_to_env_when_unreachable(self):
+        ok, error = dbswitch.check(
+            {"NAME": self.name, "USER": "nobody", "PASSWORD": "x", "HOST": "127.0.0.1", "PORT": "1"}
+        )
+        self.assertFalse(ok)
+        self.assertTrue(error)
+        self.assertTrue(dbswitch.check({**settings.DB_ENV, "NAME": self.name})[0])
+
+
+class DatabaseRestartNoteTests(Base):
+    """Works on SQLite too: only the file and the messages, no second database."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp()
+        ctx = override_settings(DB_SWITCH_DIR=self.dir)
+        ctx.enable()
+        self.addCleanup(ctx.disable)
+        self.client.force_login(self.admin)
+
+    def test_pending_warning_hidden_while_the_app_restarts_itself(self):
+        from unittest import mock
+
+        dbswitch.save(self.dir, {"NAME": "other_db"})
+        page = self.client.get("/settings/app/?tab=database")
+        self.assertContains(page, "Restart the app to use it")
+        with mock.patch("core.restart.schedule", return_value=True):
+            r = self.client.post("/settings/app/", {"tab": "database", "action": "db_env"})
+        self.assertIn("restarting=1", r["Location"])
+        self.assertIsNone(dbswitch.load(self.dir))
+        dbswitch.save(self.dir, {"NAME": "other_db"})  # as if the restart has not happened yet
+        page = self.client.get(r["Location"])
+        self.assertContains(page, "The app restarts in a moment")
+        self.assertNotContains(page, "Restart the app to use it")

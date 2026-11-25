@@ -20,7 +20,7 @@ from django.views.decorators.http import require_POST
 from . import appsettings, dates, i18n, licence, subscription_api
 from . import demo as demo_service
 from .exports import csv_response
-from .forms import GeneralForm, LicenceForm, SecurityForm, SubscriptionForm, ThemeForm
+from .forms import DatabaseForm, GeneralForm, LicenceForm, SecurityForm, SubscriptionForm, ThemeForm
 from .i18n import ui
 from .middleware import DEMO_SESSION_KEY, LANG_SESSION_KEY
 from .models import ActivityLog, AppSettings, FontChoice, Label, ThemePreset, UserPreference
@@ -197,7 +197,7 @@ def text_size(request):
 # App Settings (administrators only)
 # ---------------------------------------------------------------------------
 admin_required = user_passes_test(lambda u: u.is_active and u.is_superuser)
-SETTINGS_TABS = ("general", "theme", "subscription", "security", "activity")
+SETTINGS_TABS = ("general", "theme", "subscription", "security", "database", "activity")
 
 
 @login_required
@@ -213,6 +213,11 @@ def app_settings(request):
         "subscription": SubscriptionForm(instance=app),
         "licence": LicenceForm(install_id=app.install_id),
     }
+    db_ctx = {}
+    if tab == "database" and settings.DB_SWITCH_ALLOWED:
+        db_ctx = _database_tab(request)
+        if "redirect" in db_ctx:
+            return db_ctx["redirect"]
     if request.method == "POST" and tab in forms_:
         action = request.POST.get("action", "save")
         if tab == "subscription" and action == "check":
@@ -269,6 +274,7 @@ def app_settings(request):
             ("theme", "bi-palette", ui("Theme")),
             ("subscription", "bi-patch-check", ui("Subscription")),
             ("security", "bi-shield-lock", ui("Security & backup")),
+            *([("database", "bi-database", ui("Database"))] if settings.DB_SWITCH_ALLOWED else []),
             ("activity", "bi-clock-history", ui("Activity log")),
         ],
         "state_label": {
@@ -281,6 +287,7 @@ def app_settings(request):
         "action_labels": {"add": ui("Added"), "change": ui("Changed"), "delete": ui("Deleted")},
         "font_stacks": {str(f.pk): f.css_stack for f in FontChoice.objects.all()},
     }
+    ctx.update(db_ctx)
     if tab == "subscription":
         from .auth import plan_users
 
@@ -298,6 +305,73 @@ def app_settings(request):
         ctx["logs"] = Paginator(logs, 50).get_page(request.GET.get("page"))
         ctx["log_users"] = get_user_model().objects.filter(activitylog__isnull=False).distinct().order_by("username")
     return render(request, "core/app_settings.html", ctx)
+
+
+def _db_label(cfg):
+    """plantation_db on localhost:5432 (user postgres)"""
+    where = cfg.get("HOST") or "localhost"
+    if cfg.get("PORT"):
+        where += f":{cfg['PORT']}"
+    return ui("{name} on {server} (user {user})", name=cfg.get("NAME") or "", server=where, user=cfg.get("USER") or "-")
+
+
+def _restart_note(request):
+    from . import restart
+
+    if restart.schedule():
+        messages.info(request, ui("The app restarts in a moment to use it. Reload the page; log in again if asked."))
+        return redirect(f"{request.path}?tab=database&restarting=1")
+    messages.warning(request, ui("Restart the app now to use it (the database is chosen when the app starts)."))
+    return redirect(f"{request.path}?tab=database")
+
+
+def _database_tab(request):
+    """App Settings > Database: which PostgreSQL database holds the real data; test / switch / go back."""
+    from config import dbswitch
+
+    from . import dbtarget
+
+    base = settings.DB_SWITCH_DIR
+    saved = dbswitch.load(base) or {}
+    running = {k: str(settings.DATABASES["default"].get(k) or "") for k in dbswitch.KEYS}
+    form = DatabaseForm(request.POST or None, saved=saved)
+    report = None
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action == "db_env":
+            dbswitch.clear(base)
+            messages.success(request, ui("Back to the database in .env ({db}).", db=_db_label(settings.DB_ENV)))
+            return {"redirect": _restart_note(request)}
+        if action in ("db_test", "db_switch") and form.is_valid():
+            cfg = form.config()
+            report = dbtarget.inspect(cfg)
+            report["label"] = _db_label(cfg)
+            if action == "db_switch" and report["ok"]:
+                try:
+                    done = dbtarget.prepare(cfg, request.user)
+                except Exception as exc:  # noqa: BLE001 - show why, keep using the current database
+                    messages.error(request, ui("The database could not be prepared: {error}", error=str(exc)[:300]))
+                else:
+                    dbswitch.save(base, cfg)
+                    text = ui("Switched to {db}.", db=_db_label(cfg))
+                    if "admin" in done:
+                        text += " " + ui("Your user name and password were added to it as administrator.")
+                    if "settings" in done:
+                        text += " " + ui("It is a new database: this estate's settings came along, no entries.")
+                    messages.success(request, text)
+                    return {"redirect": _restart_note(request)}
+    return {
+        "db_form": form,
+        "db_report": report,
+        "db_source": settings.DB_SOURCE,
+        "db_running": _db_label(running),
+        "db_env": _db_label(settings.DB_ENV),
+        "db_saved": _db_label(saved) if saved else "",
+        "db_pending": bool(saved) != (settings.DB_SOURCE == "chosen")
+        or (saved and any(saved.get(k) and saved.get(k) != running.get(k) for k in ("NAME", "HOST", "PORT", "USER"))),
+        "db_error": settings.DB_SWITCH_ERROR,
+        "db_restarting": request.GET.get("restarting") == "1",
+    }
 
 
 @login_required
