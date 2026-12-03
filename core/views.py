@@ -1,6 +1,8 @@
 import csv
 import datetime as dt
 import io
+import json
+import re
 import tempfile
 
 from django.conf import settings
@@ -9,21 +11,31 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.core.management import call_command
 from django.core.paginator import Paginator
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.db.models import Q
-from django.http import FileResponse, Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from . import appsettings, dates, i18n, licence, subscription_api
+from . import appsettings, backups, i18n, modules, renewal_codes, subscription
 from . import demo as demo_service
 from .exports import csv_response
-from .forms import DatabaseForm, GeneralForm, LicenceForm, SecurityForm, SubscriptionForm, ThemeForm
-from .i18n import ui
+from .forms import DatabaseForm, GeneralForm, SecurityForm, ThemeForm
+from .i18n import N_, ui
+from .master import is_master
 from .middleware import DEMO_SESSION_KEY, LANG_SESSION_KEY
-from .models import ActivityLog, AppSettings, FontChoice, Label, ThemePreset, UserPreference
+from .models import (
+    ActivityLog,
+    AppSettings,
+    FontChoice,
+    Label,
+    ModuleSetting,
+    SubscriptionLog,
+    ThemePreset,
+    UserPreference,
+)
 
 staff_required = user_passes_test(lambda u: u.is_active and u.is_staff)
 
@@ -197,66 +209,57 @@ def text_size(request):
 # App Settings (administrators only)
 # ---------------------------------------------------------------------------
 admin_required = user_passes_test(lambda u: u.is_active and u.is_superuser)
-SETTINGS_TABS = ("general", "theme", "subscription", "security", "database", "activity")
+SETTINGS_TABS = ("general", "theme", "subscription", "security", "database", "modules", "backup", "activity")
+MASTER_TABS = ("database", "modules", "backup", "activity")  # only the master login sees these
 
 
 @login_required
 @admin_required
 def app_settings(request):
     app = AppSettings.objects.select_related("font", "theme_preset").get(pk=request.app_settings.pk)
+    master = request.is_master
     tab = request.POST.get("tab") or request.GET.get("tab") or "general"
     tab = tab if tab in SETTINGS_TABS else "general"
+    if tab in MASTER_TABS and not master:  # the master login only
+        if request.method == "POST":
+            return redirect(request.path)
+        tab = "general"
     forms_ = {
         "general": GeneralForm(instance=app),
         "theme": ThemeForm(instance=app),
         "security": SecurityForm(instance=app),
-        "subscription": SubscriptionForm(instance=app),
-        "licence": LicenceForm(install_id=app.install_id),
     }
-    db_ctx = {}
+    extra = {}
     if tab == "database" and settings.DB_SWITCH_ALLOWED:
-        db_ctx = _database_tab(request)
-        if "redirect" in db_ctx:
-            return db_ctx["redirect"]
-    if request.method == "POST" and tab in forms_:
-        action = request.POST.get("action", "save")
-        if tab == "subscription" and action == "check":
-            ok, message = subscription_api.check(app)
-            (messages.success if ok else messages.error)(request, message)
-            appsettings.forget()
-            return redirect(f"{request.path}?tab={tab}")
+        extra = _database_tab(request)
+        if "redirect" in extra:
+            return extra["redirect"]
+    if request.method == "POST" and tab == "subscription":
+        result = _subscription_post(request, master)
+        if isinstance(result, HttpResponse):
+            return result
+        extra.update(result)
+    elif request.method == "POST" and tab == "backup":
+        return _backup_post(request)
+    elif request.method == "POST" and tab == "modules":
+        return _modules_post(request)
+    elif request.method == "POST" and tab in forms_:
         data, files = request.POST, request.FILES
-        key = "licence" if tab == "subscription" and action == "licence" else tab
         form = {
             "general": lambda: GeneralForm(data, files, instance=app),
             "theme": lambda: ThemeForm(data, instance=app),
             "security": lambda: SecurityForm(data, instance=app),
-            "subscription": lambda: SubscriptionForm(data, instance=app),
-            "licence": lambda: LicenceForm(data, install_id=app.install_id),
-        }[key]()
-        forms_[key] = form
+        }[tab]()
+        forms_[tab] = form
         if form.is_valid():
-            if key == "licence":
-                # a signed key from the supplier sets the date (and user limit) without typing it
-                p = form.payload
-                app.licence_key = form.cleaned_data["licence_key"]
-                app.sub_valid_until = dt.date.fromisoformat(p["u"])
-                app.sub_max_users, app.sub_plan = int(p.get("m", 0)), p.get("p", "")[:60]
-                app.save(update_fields=["licence_key", "sub_valid_until", "sub_max_users", "sub_plan", "updated_at"])
-                messages.success(request, ui("Licence saved. Valid until {date}.", date=dates.fmt(app.sub_valid_until)))
-            else:
-                hours_before = app.work_hours_per_day
-                form.save()
-                messages.success(request, ui("Settings saved."))
-                if key == "general" and app.work_hours_per_day != hours_before:
-                    _rework_harvests()
-                if key == "subscription" and app.sub_api_enabled:
-                    ok, message = subscription_api.check(app)  # show at once whether the URL works
-                    (messages.success if ok else messages.warning)(request, message)
+            hours_before = app.work_hours_per_day
+            form.save()
+            messages.success(request, ui("Settings saved."))
+            if tab == "general" and app.work_hours_per_day != hours_before:
+                _rework_harvests()
             appsettings.forget()
             return redirect(f"{request.path}?tab={tab}")
 
-    status = licence.status(app)
     for form in forms_.values():
         for name in form.errors:
             if name in form.fields:
@@ -267,32 +270,35 @@ def app_settings(request):
         "tab": tab,
         "forms": forms_,
         "app": app,
-        "status": status,
+        "is_master": master,
         "presets": ThemePreset.objects.all(),
         "tab_list": [
             ("general", "bi-house-gear", ui("Estate profile")),
             ("theme", "bi-palette", ui("Theme")),
             ("subscription", "bi-patch-check", ui("Subscription")),
-            ("security", "bi-shield-lock", ui("Security & backup")),
-            *([("database", "bi-database", ui("Database"))] if settings.DB_SWITCH_ALLOWED else []),
-            ("activity", "bi-clock-history", ui("Activity log")),
+            ("security", "bi-shield-lock", ui("Security")),
+            *([("database", "bi-database", ui("Database"))] if master and settings.DB_SWITCH_ALLOWED else []),
+            *([("modules", "bi-toggles", ui("Modules"))] if master else []),
+            *([("backup", "bi-archive", ui("Backup & restore"))] if master else []),
+            *([("activity", "bi-clock-history", ui("Activity log"))] if master else []),
         ],
-        "state_label": {
-            "trial": ui("Trial"),
-            "active": ui("Active"),
-            "expiring": ui("Ending soon"),
-            "grace": ui("Payment pending"),
-            "expired": ui("Read-only"),
-        }[status.state],
         "action_labels": {"add": ui("Added"), "change": ui("Changed"), "delete": ui("Deleted")},
         "font_stacks": {str(f.pk): f.css_stack for f in FontChoice.objects.all()},
+        "mobile_download": settings.MOBILE_APP,
+        "colour_rows": [
+            ("primary_color", ui("buttons, links and highlights")),
+            ("header_color", ui("the bar at the top of every page")),
+            ("background_color", ui("behind the cards - keep it light")),
+        ],
+        "month_names_json": json.dumps([dt.date(2000, m, 1).strftime("%B") for m in range(1, 13)]),
     }
-    ctx.update(db_ctx)
+    ctx.update(extra)
     if tab == "subscription":
-        from .auth import plan_users
-
-        ctx["users_used"] = plan_users().count()
-        ctx["manual_allowed"] = settings.SUBSCRIPTION_MANUAL_ALLOWED
+        ctx.update(_subscription_ctx(request, app, master))
+    if tab == "backup":
+        ctx.update(_backup_ctx())
+    if tab == "modules":
+        ctx["module_groups"] = modules.grouped(modules.off_keys())
     if tab == "activity":
         logs = ActivityLog.objects.select_related("user")
         if request.GET.get("user", "").isdigit():
@@ -305,6 +311,274 @@ def app_settings(request):
         ctx["logs"] = Paginator(logs, 50).get_page(request.GET.get("page"))
         ctx["log_users"] = get_user_model().objects.filter(activitylog__isnull=False).distinct().order_by("username")
     return render(request, "core/app_settings.html", ctx)
+
+
+# ---------------------------------------------------------------------------
+# App Settings > Subscription: renewal codes (the same method as the Press Management System)
+# ---------------------------------------------------------------------------
+STATUS_TITLES = {
+    "none": N_("Active · no expiry"),
+    "active": N_("Active"),
+    "grace": N_("Expired · cool-off period"),
+    "locked": N_("Expired · app locked"),
+}
+
+
+def apply_renewal_code(request, code):
+    """Use a renewal code pasted by an administrator. Returns (renewed, message, ok)."""
+    app = AppSettings.load()
+    if not str(code or "").strip():
+        return False, ui("Paste the renewal code first."), False
+    try:
+        expires, issued, letters = renewal_codes.read_code(code, app.install_id)
+    except renewal_codes.CodeError as exc:
+        return False, ui(str(exc), install_id=app.install_id), False
+    with transaction.atomic():
+        if SubscriptionLog.objects.select_for_update().filter(code=letters).exists():
+            return False, ui("This renewal code has already been used. Ask for a new code."), False
+        info = subscription.set_expiry(
+            expires,
+            "code",
+            username=request.user.get_username(),
+            code=letters,
+            note=f"Code made on {subscription.fmt(issued)}",
+        )
+    if info["status"] in ("active", "none"):
+        return True, ui("Subscription renewed. It is now valid till {date}.", date=info["expires_display"]), True
+    return (
+        False,
+        ui(
+            "The code was applied, but its date ({date}) has already passed, so the subscription is still expired.",
+            date=info["expires_display"],
+        ),
+        True,
+    )
+
+
+def _subscription_post(request, master):
+    """Renew with a code (administrators), make a code or set the date (master login only)."""
+    action = request.POST.get("action")
+    back = redirect(f"{request.path}?tab=subscription")
+    if action == "renew":
+        renewed, message, ok = apply_renewal_code(request, request.POST.get("code"))
+        if ok:
+            (messages.success if renewed else messages.warning)(request, message)
+            return back
+        return {"renew_error": message, "renew_code": request.POST.get("code", "")}
+    if not master:
+        return back
+    if action == "make_code":
+        values = {"install_id": request.POST.get("install_id", ""), "expires_on": request.POST.get("expires_on", "")}
+        install_id = renewal_codes.clean_install_id(values["install_id"])
+        expires = renewal_codes.parse_input_date(values["expires_on"])
+        if not install_id:
+            error = ui("Enter the client's Installation ID (10 letters and digits, like K7QMA-2XF4R).")
+        elif expires is None:
+            error = ui("Pick the new expiry date from the calendar.")
+        else:
+            try:
+                code = renewal_codes.make_code(install_id, expires, timezone.localdate())
+            except renewal_codes.CodeError as exc:
+                error = ui(str(exc))
+            else:
+                made = {
+                    "code": code,
+                    "install_id": install_id,
+                    "expires_display": subscription.fmt(expires),
+                    "expires_words": subscription.in_words(expires),
+                    "this_system": install_id == AppSettings.load().install_id,
+                }
+                return {"made": made, "make_values": {"install_id": install_id, "expires_on": expires.isoformat()}}
+        return {"make_error": error, "make_values": values}
+    if action == "set_date":
+        new_date = None
+        if not request.POST.get("no_expiry"):
+            new_date = renewal_codes.parse_input_date(request.POST.get("expires_on"))
+            if new_date is None or not 2000 <= new_date.year <= 2179:
+                messages.error(request, ui("Choose the expiry date, or tick 'No expiry date'."))
+                return back
+        info = subscription.set_expiry(
+            new_date, "master", username=request.user.get_username(), note=request.POST.get("note", "").strip()
+        )
+        messages.success(request, ui("Expiry date saved.") + " " + _status_sentence(info))
+    return back
+
+
+def _status_sentence(info):
+    if info["status"] == "none":
+        return ui("No expiry date is set, so the app never locks.")
+    if info["status"] == "active":
+        return ui("Everything works. {n} days left.", n=info["days_left"])
+    if info["status"] == "grace":
+        return ui(
+            "Everything still works, but people are warned every day. The app locks on {date}.",
+            date=info["lock_display"],
+        )
+    return ui("Only viewing, reports, exports and printing work until the subscription is renewed.")
+
+
+def _subscription_ctx(request, app, master):
+    info = subscription.state(app)
+    ctx = {
+        "sub": info,
+        "sub_title": ui(STATUS_TITLES[info["status"]]),
+        "sub_text": _status_sentence(info),
+        "codes_ready": renewal_codes.ready(),
+        "support_contact": settings.SUPPORT_CONTACT,
+    }
+    if master:
+        ctx["history"] = SubscriptionLog.objects.all()[:50]
+    return ctx
+
+
+@login_required
+@require_POST
+def renew(request):
+    """The renewal pop-up (any page): an administrator pastes a renewal code. Answers JSON."""
+    if not request.user.is_superuser:
+        return JsonResponse({"ok": False, "detail": ui("Please ask your administrator to renew the subscription.")})
+    renewed, message, ok = apply_renewal_code(request, request.POST.get("code"))
+    return JsonResponse({"ok": ok, "renewed": renewed, "detail": message})
+
+
+# ---------------------------------------------------------------------------
+# App Settings > Theme: the whole page in the picked colours before saving
+# ---------------------------------------------------------------------------
+HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+@login_required
+@admin_required
+@require_POST
+def theme_preview(request):
+    colours = [request.POST.get(k, "") for k in ("primary_color", "header_color", "background_color")]
+    if not all(HEX.match(c) for c in colours):
+        return JsonResponse({"vars": {}}, status=400)
+    return JsonResponse({"vars": appsettings.theme_vars(*colours)})
+
+
+# ---------------------------------------------------------------------------
+# App Settings > Modules: turn parts of the app on or off (master login only)
+# ---------------------------------------------------------------------------
+def _modules_post(request):
+    key = request.POST.get("key", "")
+    mod = next((m for m in modules.all_modules() if m["key"] == key), None)
+    if mod:
+        enabled = bool(request.POST.get("enabled"))
+        ModuleSetting.objects.update_or_create(key=key, defaults={"enabled": enabled})
+        if enabled:
+            messages.success(request, ui("{module} is on again for everybody.", module=mod["label"]))
+        else:
+            messages.success(
+                request, ui("{module} is now off for everybody except the master login.", module=mod["label"])
+            )
+    return redirect(f"{request.path}?tab=modules")
+
+
+# ---------------------------------------------------------------------------
+# App Settings > Backup & restore (master login only; the same method as the Press Management System)
+# ---------------------------------------------------------------------------
+master_required = user_passes_test(lambda u: u.is_active and is_master(u))
+
+
+def _backup_ctx():
+    app = AppSettings.objects.defer("logo").get(pk=1)
+    root = backups.backup_dir(app)
+    tools = backups.find_tools()
+    postgres = backups.is_postgres()
+    usable = postgres and tools["tools"] is not None
+    files = backups.list_backups(root)
+    for f in files:
+        f["kind_label"] = ui(f["kind_label"])
+    return {
+        "bk": {
+            "folder": str(root),
+            "folder_setting": app.backup_dir,
+            "monthly": app.monthly_backups,
+            "yearly": app.yearly_backups,
+            "auto": settings.BACKUP_AUTO,
+            "database": "PostgreSQL" if postgres else "SQLite",
+            "server_version": tools["server"],
+            "tools": tools["tools"],
+            "format": ui("PostgreSQL dump (.dump)") if usable else ui("JSON (.json)"),
+            "format_note": ""
+            if usable
+            else (
+                ui(
+                    "pg_dump was not found, so backups are saved in the app's own format. Set PG_BIN_DIR in the .env "
+                    "file to the folder that has pg_dump and pg_restore."
+                )
+                if postgres
+                else ui("The database is not PostgreSQL, so backups are saved in the app's own format (.json).")
+            ),
+            "last_at": app.last_backup_at,
+            "last_file": app.last_backup_file,
+            "last_error": app.last_backup_error,
+            "due": [ui(backups.KINDS[k]) for k in backups.due_kinds(app)],
+            "files": files,
+            "kinds": [(k, ui(label)) for k, label in backups.KINDS.items()],
+        }
+    }
+
+
+def _backup_post(request):
+    back = redirect(f"{request.path}?tab=backup")
+    action = request.POST.get("action")
+    if action == "backup_now":
+        try:
+            result = backups.make_backup("manual")
+        except (backups.BackupError, OSError) as exc:
+            messages.error(request, ui("Backup failed: {error}", error=str(exc)))
+        else:
+            messages.success(request, ui("Backup saved: {file}", file=result["file"]))
+            if result["warning"]:
+                messages.warning(request, result["warning"])
+    elif action == "backup_settings":
+        folder = request.POST.get("folder", "").strip()
+        if len(folder) > 500:
+            messages.error(request, ui("The folder name is too long."))
+            return back
+        try:
+            backups.check_dir(backups.resolve_dir(folder))
+        except backups.BackupError as exc:
+            messages.error(request, str(exc))
+            return back
+        AppSettings.objects.filter(pk=1).update(
+            backup_dir=folder,
+            monthly_backups=bool(request.POST.get("monthly")),
+            yearly_backups=bool(request.POST.get("yearly")),
+        )
+        appsettings.forget()
+        messages.success(request, ui("Backup settings saved."))
+    elif action == "restore":
+        if request.POST.get("confirm") != "yes":
+            messages.error(request, ui("Please confirm the restore."))
+            return back
+        name = request.POST.get("file", "")
+        try:
+            result = backups.restore_backup(name)
+        except (backups.BackupError, OSError) as exc:
+            messages.error(request, ui("Restore failed: {error}", error=str(exc)))
+        else:
+            messages.success(
+                request,
+                ui(
+                    "Database restored from {file}. The data from before the restore was saved as {safety}.",
+                    file=name,
+                    safety=result["safety"],
+                ),
+            )
+    return back
+
+
+@login_required
+@master_required
+def backup_download(request):
+    try:
+        path = backups.resolve_file(request.GET.get("file"))
+    except backups.BackupError as exc:
+        raise Http404(str(exc)) from None
+    return FileResponse(open(path, "rb"), as_attachment=True, filename=path.name)  # noqa: SIM115
 
 
 def _db_label(cfg):
@@ -354,6 +628,8 @@ def _database_tab(request):
                 else:
                     dbswitch.save(base, cfg)
                     text = ui("Switched to {db}.", db=_db_label(cfg))
+                    if "master" in done:
+                        text += " " + ui("The master login was added to it.")
                     if "admin" in done:
                         text += " " + ui("Your user name and password were added to it as administrator.")
                     if "settings" in done:
@@ -377,7 +653,10 @@ def _database_tab(request):
 @login_required
 @admin_required
 def backup(request):
-    """Download all real data (not the demo data) as one JSON file; restore with `manage.py loaddata`."""
+    """Phone app: download all real data as one JSON file (on a server the master login's Backup & restore
+    tab is used instead)."""
+    if not (settings.MOBILE_APP or request.is_master):
+        raise Http404
     # written to a temporary file and streamed from there: a big estate's data never sits in memory twice
     raw = tempfile.TemporaryFile()  # noqa: SIM115 - closed by FileResponse
     out = io.TextIOWrapper(raw, encoding="utf-8", write_through=True)

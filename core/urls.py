@@ -13,5 +13,8 @@ urlpatterns = [
     path("text-size/", views.text_size, name="text_size"),
     path("app/", views.app_settings, name="app_settings"),
     path("app/backup/", views.backup, name="backup"),
+    path("app/backups/download/", views.backup_download, name="backup_download"),
+    path("app/theme-preview/", views.theme_preview, name="theme_preview"),
+    path("subscription/renew/", views.renew, name="renew"),
     path("logo/", views.logo, name="logo"),
 ]

@@ -2,13 +2,14 @@ import time
 
 from django.contrib import messages
 from django.contrib.auth import logout
-from django.shortcuts import redirect
+from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.utils import timezone, translation
+from django.utils import translation
 from django.utils.http import url_has_allowed_host_and_scheme
 
-from . import appsettings, audit, i18n, licence, subscription_api
+from . import appsettings, audit, i18n, subscription
 from .dbrouter import DEFAULT_DB, DEMO_DB, reset_active_db, set_active_db
+from .master import is_master
 
 DEMO_SESSION_KEY = "pms_demo"
 LANG_SESSION_KEY = "pms_lang"
@@ -55,12 +56,13 @@ class AccessMiddleware:
     """
     Subscription and session rules (runs after the message middleware):
     - logs a user out after the inactivity time set in App Settings,
-    - after the licence (plus grace days) runs out the app becomes read-only: pages, reports and
-      exports still open, but nothing can be saved until the valid till date is renewed.
+    - after the expiry date and the cool-off days (core/subscription.py) the app is locked: pages,
+      reports, lists, exports and printing still open, but nothing can be saved until the
+      subscription is renewed with a renewal code. The master login is never locked.
     """
 
-    # POSTs that must keep working in read-only mode
-    ALWAYS_ALLOWED = ("login", "logout", "core:set_language", "core:text_size", "core:app_settings")
+    # POSTs that keep working while the app is locked (App Settings only for renewing: see below)
+    ALWAYS_ALLOWED = ("login", "logout", "password_change", "core:set_language", "core:text_size", "core:renew")
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -71,13 +73,19 @@ class AccessMiddleware:
             self._allowed = {reverse(name) for name in self.ALWAYS_ALLOWED}
         return self._allowed
 
+    def allowed_while_locked(self, request):
+        if request.path in self.allowed_paths():
+            return True
+        # App Settings > Subscription: pasting a renewal code
+        return request.path == reverse("core:app_settings") and request.POST.get("tab") == "subscription"
+
     def __call__(self, request):
         app = request.app_settings
-        self._remember_day(app)
-        subscription_api.refresh_if_due(app)  # first request after start, then every few hours
-        request.licence = licence.status(app)
-
+        self._install_id(app)
+        request.subscription = subscription.state(app)
         user = request.user
+        request.is_master = is_master(user)
+
         if user.is_authenticated and app.session_timeout_minutes:
             now, last = time.time(), request.session.get(ACTIVITY_SESSION_KEY)
             if last and now - last > app.session_timeout_minutes * 60:
@@ -87,10 +95,18 @@ class AccessMiddleware:
             if not last or now - last > 60:  # no session write on every request
                 request.session[ACTIVITY_SESSION_KEY] = now
 
-        if request.licence.read_only and request.method == "POST" and request.path not in self.allowed_paths():
+        if (
+            request.subscription["status"] == "locked"
+            and request.method == "POST"
+            and not request.is_master
+            and not self.allowed_while_locked(request)
+        ):
             messages.error(
                 request,
-                i18n.ui("The subscription has ended, so the app is read-only. Ask your administrator to renew it."),
+                i18n.ui(
+                    "The subscription has expired and the app is locked: you can still view, export and print, "
+                    "but nothing can be saved until it is renewed."
+                ),
             )
             back = request.META.get("HTTP_REFERER") or "/"
             if not url_has_allowed_host_and_scheme(back, allowed_hosts={request.get_host()}):
@@ -99,17 +115,47 @@ class AccessMiddleware:
         return self.get_response(request)
 
     @staticmethod
-    def _remember_day(app):
-        """First day of use (trial start), install ID and the last day the app was used (clock check)."""
-        today = timezone.localdate()
-        changes = {}
-        if not app.install_id:
-            changes["install_id"] = licence.new_install_id()
-        if not app.first_run_date:
-            changes["first_run_date"] = today
-        if not app.last_seen_date or today > app.last_seen_date:
-            changes["last_seen_date"] = today
-        if changes and app.pk:
-            type(app).objects.filter(pk=app.pk).update(**changes)
-            for key, value in changes.items():
-                setattr(app, key, value)
+    def _install_id(app):
+        """Every installation gets its Installation ID (for renewal codes) on its first request."""
+        if app.install_id or not app.pk:
+            return
+        from .renewal_codes import new_install_id
+
+        app.install_id = new_install_id()
+        type(app).objects.filter(pk=app.pk, install_id="").update(install_id=app.install_id)
+
+
+class ScheduledBackupMiddleware:
+    """Makes the monthly / yearly database backup when it is due (checked in the background)."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if not request.path.startswith("/static/"):
+            from .backups import maybe_run_scheduled
+
+            maybe_run_scheduled()
+        return response
+
+
+class ModuleGateMiddleware:
+    """Modules the master login turned off (core/modules.py) can't be opened by anybody else, even by typing
+    the address. The master login still opens them."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        from . import modules
+
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated and not getattr(request, "is_master", False):
+            key = modules.module_for(request.path)
+            # leaving demo mode always works, also when demo mode was just turned off
+            leaving_demo = key == "demo" and request.method == "POST" and request.POST.get("action") == "disable"
+            if key and key in modules.off_keys(request) and not leaving_demo:
+                label = next((m["label"] for m in modules.all_modules() if m["key"] == key), key)
+                return render(request, "core/module_off.html", {"module_label": label}, status=403)
+        return self.get_response(request)

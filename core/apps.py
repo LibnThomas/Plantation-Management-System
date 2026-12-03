@@ -27,9 +27,13 @@ class CoreConfig(AppConfig):
         from django.apps import apps
 
         from . import audit
+        from .master import ensure_master_login
         from .models import AppSettings
+        from .subscription import ensure_initial
 
         post_migrate.connect(_sync_labels, sender=self, dispatch_uid="pms_sync_labels")
+        post_migrate.connect(ensure_master_login, sender=self, dispatch_uid="pms_master_login")
+        post_migrate.connect(ensure_initial, sender=self, dispatch_uid="pms_subscription")
         # `runserver` restarts by itself when App Settings > Database switches the database
         from django.utils.autoreload import autoreload_started
 

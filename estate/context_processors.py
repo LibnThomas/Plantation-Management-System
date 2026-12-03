@@ -43,6 +43,37 @@ def mobile_first_login():
     return None
 
 
+def _modules_off(request):
+    """Modules the master login turned off: their links are hidden (marked "Off" for the master login)."""
+    from core import modules
+
+    user = getattr(request, "user", None)
+    if not user or not user.is_authenticated:
+        return None
+    return modules.browser_rules(request)
+
+
+def _subscription(request):
+    """The subscription state for the banner and the renewal pop-up (logged-in pages only)."""
+    sub = getattr(request, "subscription", None)
+    user = getattr(request, "user", None)
+    if not sub or not user or not user.is_authenticated:
+        return None
+    master = getattr(request, "is_master", False)
+    out = dict(sub)
+    out.update(
+        is_master=master,
+        can_renew=bool(user.is_superuser),
+        user=user.get_username(),
+        contact=(
+            ui("Please contact {who} to renew the subscription.", who=settings.SUPPORT_CONTACT)
+            if user.is_superuser
+            else ui("Please ask your administrator to renew the subscription.")
+        ),
+    )
+    return out
+
+
 def app_context(request):
     app = getattr(request, "app_settings", None) or appsettings.current()
     menu = []
@@ -54,7 +85,9 @@ def app_context(request):
         "ESTATE_NAME": app.estate_name,
         "CURRENCY": app.currency_symbol,
         "THEME_CSS": appsettings.theme_css(app, getattr(request, "text_size", 100)),
-        "LICENCE": getattr(request, "licence", None),
+        "SUBSCRIPTION": _subscription(request),
+        "IS_MASTER": getattr(request, "is_master", False),
+        "MODULES_OFF": _modules_off(request),
         "TEXT_SIZES": TEXT_SIZES,
         "TEXT_SIZE": getattr(request, "text_size", 100),
         "TABLE_TOOLS_TEXT": table_tools_text,

@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 
-from core import appsettings, dates
+from core import appsettings, dates, modules
 from core.exports import csv_stream
 from core.i18n import N_, field_label, model_label, module_title, ui
 from core.pdf import new_pdf
@@ -247,7 +247,7 @@ def _add_new_targets(request, FormClass, popup):
     for name, field in FormClass.base_fields.items():
         model = getattr(getattr(field, "queryset", None), "model", None)
         rel_cfg = BY_MODEL.get(model)
-        if rel_cfg and rel_cfg.can_edit(request.user):
+        if rel_cfg and rel_cfg.can_edit(request.user) and not modules.is_off_for(request, f"/m/{rel_cfg.slug}/add/"):
             out[name] = {
                 "url": f"{reverse('estate:create', args=[rel_cfg.slug])}?popup=1",
                 "title": ui("Add new: {name}", name=model_label(model)),

@@ -1,0 +1,24 @@
+{% extends "admin/base.html" %}{% load static core_tags %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
+
+{% block extrahead %}{{ block.super }}
+<style>
+  /* eye button inside password boxes (static/js/password-eye.js) */
+  .pw-wrap { position: relative; display: inline-block; max-width: 100%; }
+  .pw-wrap > input { padding-right: 2.4rem !important; }
+  .pw-eye { position: absolute; right: .3rem; top: 50%; transform: translateY(-50%); background: none; border: 0; padding: .25rem;
+    border-radius: 6px; color: var(--body-quiet-color, #666); cursor: pointer; display: grid; place-items: center; line-height: 0; }
+  .pw-eye:hover { color: var(--link-fg, #417690); background: var(--darkened-bg, #f8f8f8); }
+</style>
+<script defer src="{% static_v 'js/password-eye.js' %}"></script>
+{% endblock %}
+
+{% block branding %}
+<div id="site-name"><a href="{% url 'admin:index' %}">{{ site_header|default:_('Django administration') }}</a></div>
+{% if user.is_anonymous %}
+  {% include "admin/color_theme_toggle.html" %}
+{% endif %}
+{% endblock %}
+
+{% block nav-global %}{% endblock %}

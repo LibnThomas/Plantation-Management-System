@@ -8,7 +8,8 @@ A mobile-friendly web application (Python · Django · PostgreSQL · HTML · CSS
 * **Rename anything** – every field name, button, menu item and message can be renamed / re-translated by the customer (*Labels & translations*).
 * **No hard-coded data** – every drop-down (attendance statuses, operations, units, payment modes, crop roles …) is a table with IDs and foreign keys. The starting values are inserted **once, by a migration** (`estate/migrations/0002_initial_data.py`); after that they are ordinary data you can rename, translate, re-order, add or switch off (*Drop-down lists*).
 * **PDF download** of every list, the Analysis page, Report Builder results and payslips (Malayalam / Hindi / Tamil included).
-* **App Settings** (administrators only) – estate profile and logo, colour theme / font / text size, subscription (licence key), automatic logout, backup download and an activity log.
+* **App Settings** (administrators only) – estate profile and logo, colour theme (any colour, full colour picker) / font / text size, subscription (renewal codes), automatic logout, database switch, backup & restore (master login) and an activity log.
+* **Eye button** in every password box to see what was typed.
 * **Demo mode** – fills a separate demo database with 18 months of realistic sample data to showcase the app; switch back to your own data at any time. Your real data is never touched.
 
 ---
@@ -109,47 +110,65 @@ User menu → **App Settings** (only *superusers* see it):
 | Tab | What you can do |
 |---|---|
 | **Estate profile** | Estate name, address, phone, email, **logo** (top bar, login page, PDFs), currency symbol, first month of the financial year / crop season, prefixes of automatic numbers (EMP0001, PB2610-0001) |
-| **Theme** | Pick a ready-made theme (Estate green, Cardamom, Monsoon blue, Coffee brown, Pepper red, Slate) or your own main / top-bar / background colours, the font and the text size, with a live preview. Colours that would make text unreadable are refused. Each user can still choose a bigger **Text size** for themselves in the user menu |
-| **Subscription** | **Valid till** date and users allowed – typed by the administrator, fetched from an **API URL** (switch on/off), or filled by a licence key; Installation ID, last API check |
-| **Security & backup** | Automatic logout after N minutes of inactivity (for shared phones); **Download backup** of all real data as one JSON file (restore with `python manage.py loaddata <file>` on an empty database); link to user management |
+| **Theme** | Pick a ready-made theme (Estate green, Cardamom, Monsoon blue, Coffee brown, Pepper red, Slate) or **your own colours** for the main colour, top bar and page background with the full colour picker (shade square, rainbow strip, ready colours, colour code, the computer's own picker with its colour dropper). Any main / top-bar colour works: text on it turns dark or light by itself. While you pick, the **whole page** is shown in the new colours before you save. Also the font and text size. Each user can still choose a bigger **Text size** for themselves in the user menu |
+| **Subscription** | Status, expiry date, **Installation ID**, *Renew with a renewal code*; for the master login also *Make a renewal code*, *Set this system's date by hand* and the history of every change |
+| **Security** | Automatic logout after N minutes of inactivity (for shared phones); link to user management (the phone app also has **Download backup** here) |
+| **Database** | Use another PostgreSQL database (see below) |
+| **Backup & restore** | *Master login only*: backup folder, automatic monthly / yearly backups, **Back up now**, download, **restore** any backup |
 | **Activity log** | Who added, changed or deleted which record, and when (filters by user / action / text) |
 
-**Subscription – the "valid till" date.** The Subscription tab has a switch **Update the valid till date from the API**:
+**Master login.** `python manage.py migrate` creates a *master login* – the supplier's own login – on every installation.
+Its user name and password come from `MASTER_USERNAME` / `MASTER_PASSWORD` in `.env`; without `MASTER_PASSWORD` a random
+password is printed once in the terminal. Change it later with `python manage.py master_password`. The estate's
+administrators can't see or change it (Admin / Users doesn't list it), and the subscription never locks it.
 
-* **Off (manual):** the administrator types the *Valid till* date and *Users allowed* and saves (or pastes a licence key
-  from the supplier, which fills both). Blank date = 30-day free trial from the first day of use.
-* **On (API):** the date is fetched from the *API URL* when the app starts (first request after the server starts),
-  again every *Check again every (hours)* (default 12), and when you press **Check now**. While the API is on, the date
-  can't be typed. If the URL can't be reached, the last date received stays in force, so a network problem never
-  locks anyone out. From cron: `python manage.py check_subscription`.
+**Subscription – renewal codes.** Each installation has an expiry date (none = never expires; the first one can come
+from `SUBSCRIPTION_EXPIRES=YYYY-MM-DD` in `.env`, read once by the first `migrate`).
 
-What the API is sent and must answer:
+* After the date there are **15 days of daily warnings** (`SUBSCRIPTION_GRACE_DAYS`): a banner on every page and a
+  pop-up once a day; everything still works.
+* After that the app is **locked**: pages, reports, CSV / PDF exports and printing still open, but nothing can be saved
+  until it is renewed. **No data is ever deleted.** The master login is never locked.
+* **Renewing:** the estate sends its *Installation ID* (App Settings → Subscription). The master login (on any system
+  with the same `RENEWAL_SECRET`) makes a **renewal code** for that ID and the new date – App Settings → Subscription →
+  *Make a renewal code*, or `python manage.py make_renewal_code K7QMA-2XF4R 31/12/2027`. The estate's administrator
+  pastes the code (Subscription tab, or **Renew now** in the banner) and the new date is read from it. A code works
+  once, only on the installation it was made for, and can't be changed by hand.
+* The master login can also set the date by hand (or "no expiry"). Every change is kept in the history.
+* `RENEWAL_SECRET` must be the same on your own system and on every client's system (at least 16 characters, keep it
+  secret). Without it codes can't be made or used.
+
+**Backup & restore (master login).** The whole database is backed up automatically at the start of every month and
+every year (checked every 15 minutes while the app runs; `python manage.py run_backups` does the same from cron /
+launchd). Files go to the backup folder (`BACKUP_DIR`, default `backups/` in the project – a folder outside the project
+or an external drive is safer):
+
 ```
-GET <API URL>?install_id=59C8-23DB-4903&estate=Green+Valley
-Authorization: Bearer <API token>            (only if a token is set)
-
-{"valid_until": "2027-03-31", "max_users": 10, "plan": "Standard"}
+monthly/pms_backup_2026-12.dump   yearly/pms_backup_2026.dump   manual/…   before-restore/…
 ```
-Only the date is required (YYYY-MM-DD or DD-MM-YYYY); the field name is configurable (`data.valid_until` for nested
-JSON), and plain text `2027-03-31` also works. A static JSON file per customer on any web server is enough.
 
-Seven days before the date everybody sees a reminder; after it there are 7 days of grace (red "payment pending"
-banner, everything still works); after that the app is **read-only** – pages, reports, CSV and PDF still open, but
-nothing can be saved – until the date is renewed. **No data is ever deleted.** If *Users allowed* is set, only that many
-(non-administrator) users can log in.
+They are PostgreSQL dumps (`pg_dump`, restored with `pg_restore`); if `pg_dump` can't be found (set `PG_BIN_DIR`), the
+app's own JSON format is used instead. **Restore** replaces all records, users, labels and estate settings with the
+backup's; a safety backup is made first. The master login, the subscription, the theme and the backup settings stay as
+they are. The demo data is never in a backup.
 
-**Vendor-controlled installations.** Set `SUBSCRIPTION_MANUAL_ALLOWED=False` and `SUBSCRIPTION_API_URL=…`
-(+ `SUBSCRIPTION_API_TOKEN`) in `.env`: the API is then always on, its URL comes from the server settings, and the
-customer's administrator can't type a date or switch the API off.
+**Database.** App Settings → Database can point the app at another PostgreSQL database (name, password; empty boxes use
+the `.env` values). The choice is kept in `database.local.json` (never committed); if that database can't be reached
+when the app starts, the `.env` database is used and the tab says why.
 
 ### 7. Server settings (`.env`)
 | Setting | Default | Meaning |
 |---|---|---|
 | `TIME_ZONE` | Asia/Kolkata | |
 | `ESTATE_NAME`, `CURRENCY_SYMBOL`, `FINANCIAL_YEAR_START_MONTH`, `CROP_SEASON_START_MONTH`, `EMPLOYEE_CODE_PREFIX`, `BATCH_NO_PREFIX` | My Cardamom Estate, ₹, 4, 8, EMP, PB | **starting values only** – copied into App Settings by the first `migrate`; change them in App Settings afterwards |
-| `LICENCE_SUPPORT_CONTACT` | Mentors Soft Tech | renewal contact shown on the Subscription tab |
-| `SUBSCRIPTION_MANUAL_ALLOWED` | True | False = only the API sets the valid till date |
-| `SUBSCRIPTION_API_URL`, `SUBSCRIPTION_API_TOKEN` | – | default API URL / token (always used when manual is not allowed) |
+| `MASTER_USERNAME`, `MASTER_PASSWORD` | master, random | the master login made by the first `migrate` |
+| `RENEWAL_SECRET` | – | secret for renewal codes: the **same** value on your system and every client's |
+| `SUBSCRIPTION_EXPIRES` | – (no expiry) | first expiry date (YYYY-MM-DD), read once by the first `migrate` |
+| `SUBSCRIPTION_GRACE_DAYS` | 15 | days of daily warnings after the expiry date, then locked |
+| `SUPPORT_CONTACT` | Mentors Soft Tech | who to contact for a renewal (shown to the estate) |
+| `BACKUP_DIR` | `backups/` in the project | folder for the automatic and manual backups |
+| `PG_BIN_DIR` | – | folder with `pg_dump` / `pg_restore` if they aren't found by themselves |
+| `BACKUP_AUTO` | True | make the monthly / yearly backup automatically while the app runs |
 | `DEMO_DB_NAME` | `<DB_NAME>_demo` | demo database |
 | `DB_ENGINE=sqlite` (+ `SQLITE_PATH`, `SQLITE_DEMO_PATH`) | – | try the app without PostgreSQL |
 
@@ -170,7 +189,7 @@ python manage.py collectstatic
 gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3
 ```
 Put Nginx (or Caddy) in front for HTTPS and to serve `/static/` from `staticfiles/`.
-Back up regularly: `pg_dump plantation_db > backup_$(date +%F).sql`.
+Backups: App Settings → Backup & restore (master login), or from cron: `python manage.py run_backups`.
 
 ---
 
@@ -188,8 +207,8 @@ Back up regularly: `pg_dump plantation_db > backup_$(date +%F).sql`.
 ## Project structure
 ```
 config/        settings (.env), urls
-core/          App Settings (models, forms, theme in appsettings.py, subscription in licence.py, activity log in
-               audit.py, user-limit login in auth.py), languages & labels (i18n.py, Label table, translations.json), demo mode (demo.py, dbrouter.py),
+core/          App Settings (models, forms, theme in appsettings.py, subscription.py + renewal_codes.py, master
+               login in master.py, backups.py, activity log in audit.py), languages & labels (i18n.py, Label table, translations.json), demo mode (demo.py, dbrouter.py),
                PDF engine (pdf.py), CSV export helper, middleware
 estate/        models (lookups, masters, workforce, operations), generic CRUD, attendance, payroll,
                demo data generator, migrations (0002 = starting drop-down values), tests

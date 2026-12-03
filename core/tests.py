@@ -1,33 +1,18 @@
 import datetime as dt
 import io
+import shutil
+import tempfile
+from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
-from . import licence
-from .models import ActivityLog, AppSettings
+from . import renewal_codes, subscription
+from .models import ActivityLog, AppSettings, MasterAccount, ModuleSetting, SubscriptionLog
 
-TEST_KEY_PEM = None
-
-
-def _vendor_key():
-    """A throw-away key pair for tests, registered as an extra vendor public key."""
-    global TEST_KEY_PEM
-    if TEST_KEY_PEM is None:
-        import base64
-
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-        key = Ed25519PrivateKey.generate()
-        TEST_KEY_PEM = key.private_bytes(
-            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
-        )
-        pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-        licence.VENDOR_PUBLIC_KEYS.append(base64.b64encode(pub).decode())
-    return TEST_KEY_PEM
+SECRET = "test-renewal-secret-0123456789"
 
 
 class Base(TestCase):
@@ -41,83 +26,199 @@ class Base(TestCase):
     def set_app(self, **kw):
         AppSettings.objects.filter(pk=1).update(**kw)
 
+    def make_master(self):
+        """The test database has its own master login (made by migrate); a known password for the tests."""
+        master = MasterAccount.objects.select_related("user").first().user
+        master.set_password("pw")
+        master.save()
+        return master
 
+
+# ---------------------------------------------------------------------------
+# Subscription: renewal codes, cool-off, lock, master login
+# ---------------------------------------------------------------------------
+@override_settings(RENEWAL_SECRET=SECRET, SUBSCRIPTION_GRACE_DAYS=15)
 class SubscriptionTests(Base):
-    def test_trial_then_grace_then_read_only(self):
-        trial = settings.LICENCE_TRIAL_DAYS
-        for days_ago, state in ((0, "trial"), (trial - 3, "expiring"), (trial + 2, "grace"), (trial + 30, "expired")):
-            self.set_app(first_run_date=self.today - dt.timedelta(days=days_ago), last_seen_date=self.today)
-            self.assertEqual(licence.status(AppSettings.load()).state, state, days_ago)
-
-    def test_setting_the_clock_back_does_not_help(self):
-        self.set_app(
-            first_run_date=self.today - dt.timedelta(days=100), last_seen_date=self.today + dt.timedelta(days=5)
-        )
-        self.assertEqual(licence.today_for(AppSettings.load()), self.today + dt.timedelta(days=5))
-
-    def test_read_only_blocks_saving_but_not_viewing(self):
-        self.set_app(first_run_date=self.today - dt.timedelta(days=200), last_seen_date=self.today)
+    def install_id(self):
         self.client.force_login(self.writer)
-        self.assertEqual(self.client.get("/m/harvests/").status_code, 200)
-        self.assertContains(self.client.get("/m/employees/export/"), "")
+        self.client.get("/")  # the first request gives the installation its ID
+        return AppSettings.load().install_id
+
+    def test_states(self):
+        self.set_app(sub_valid_until=None)
+        self.assertEqual(subscription.state(AppSettings.load())["status"], "none")
+        for days_ago, status in ((-10, "active"), (0, "active"), (1, "grace"), (15, "grace"), (16, "locked")):
+            self.set_app(sub_valid_until=self.today - dt.timedelta(days=days_ago))
+            self.assertEqual(subscription.state(AppSettings.load())["status"], status, days_ago)
+
+    def test_locked_blocks_saving_but_not_viewing(self):
+        self.set_app(sub_valid_until=self.today - dt.timedelta(days=30))
+        self.client.force_login(self.writer)
+        self.assertContains(self.client.get("/m/harvests/"), "the app is locked")
+        self.assertEqual(self.client.get("/m/employees/export/").status_code, 200)
         resp = self.client.post(
             "/m/blocks/add/", {"name": "New block", "area_acres": "1", "plant_count": "0"}, follow=True
         )
-        self.assertContains(resp, "read-only")
+        self.assertContains(resp, "nothing can be saved")
         from estate.models import Block
 
         self.assertFalse(Block.objects.exists())
+        # the master login is never locked
+        self.client.force_login(self.make_master())
+        self.client.post("/m/blocks/add/", {"name": "Master block", "area_acres": "1", "plant_count": "0"})
+        self.assertTrue(Block.objects.filter(name="Master block").exists())
 
-    def test_licence_key_renews_access(self):
-        pem = _vendor_key()
-        self.set_app(first_run_date=self.today - dt.timedelta(days=200), last_seen_date=self.today)
+    def test_grace_warns_but_saves(self):
+        self.set_app(sub_valid_until=self.today - dt.timedelta(days=3))
+        self.client.force_login(self.writer)
+        page = self.client.get("/")
+        self.assertContains(page, "Subscription expired on")
+        self.assertContains(page, "subscription-state")
+        self.client.post("/m/blocks/add/", {"name": "Grace block", "area_acres": "1", "plant_count": "0"})
+        from estate.models import Block
+
+        self.assertTrue(Block.objects.filter(name="Grace block").exists())
+
+    def test_renewal_code_works_once_only_here(self):
+        install_id = self.install_id()
+        self.assertRegex(install_id, r"^[0-9A-Z]{5}-[0-9A-Z]{5}$")
+        self.set_app(sub_valid_until=self.today - dt.timedelta(days=40))  # locked
+        new = self.today + dt.timedelta(days=365)
+        code = renewal_codes.make_code(install_id, new, self.today)
         self.client.force_login(self.admin)
-        self.client.get("/")  # first request creates the installation ID
-        app = AppSettings.load()
-        key = licence.issue(pem, "Test estate", self.today + dt.timedelta(days=365), install_id=app.install_id)
-        self.client.post("/settings/app/", {"tab": "subscription", "action": "licence", "licence_key": key})
-        status = licence.status(AppSettings.load())
-        self.assertEqual((status.state, status.valid_until), ("active", self.today + dt.timedelta(days=365)))
+        resp = self.client.post("/settings/app/", {"tab": "subscription", "action": "renew", "code": code}, follow=True)
+        self.assertContains(resp, "Subscription renewed")
+        self.assertEqual(AppSettings.load().sub_valid_until, new)
+        log = SubscriptionLog.objects.first()
+        self.assertEqual((log.source, log.username, log.new_date), ("code", "admin", new))
+        # used once
+        resp = self.client.post("/settings/app/", {"tab": "subscription", "action": "renew", "code": code})
+        self.assertContains(resp, "already been used")
+        # made for another installation, or changed by hand
+        other = renewal_codes.make_code("AAAAA-BBBBB", new, self.today)
+        resp = self.client.post("/settings/app/", {"tab": "subscription", "action": "renew", "code": other})
+        self.assertContains(resp, "not valid for this system")
+        letters = code.replace("-", "")
+        tampered = letters[:7] + ("Q" if letters[7] != "Q" else "R") + letters[8:]  # one letter changed by hand
+        with self.assertRaises(renewal_codes.CodeError):
+            renewal_codes.read_code(tampered, install_id)
 
-    def test_key_of_another_installation_or_tampered_is_refused(self):
-        pem = _vendor_key()
-        key = licence.issue(pem, "X", self.today + dt.timedelta(days=30), install_id="AAAA-BBBB-CCCC")
-        with self.assertRaises(licence.LicenceError):
-            licence.decode(key, "1111-2222-3333")
-        head, body, sig = key.split(".")
-        with self.assertRaises(licence.LicenceError):
-            licence.decode(f"{head}.{body[:-2]}xx.{sig}", None)
+    def test_renew_from_the_pop_up(self):
+        install_id = self.install_id()
+        self.set_app(sub_valid_until=self.today - dt.timedelta(days=40))
+        code = renewal_codes.make_code(install_id, self.today + dt.timedelta(days=30), self.today)
+        self.client.force_login(self.writer)  # only administrators renew
+        self.assertFalse(self.client.post("/settings/subscription/renew/", {"code": code}).json()["ok"])
+        self.client.force_login(self.admin)
+        data = self.client.post("/settings/subscription/renew/", {"code": code}).json()
+        self.assertTrue(data["renewed"], data)
+        self.assertEqual(subscription.state(AppSettings.load())["status"], "active")
 
-    def test_user_limit(self):
-        get_user_model().objects.create_user("second", password="pw")
-        get_user_model().objects.create_user("third", password="pw")
-        self.set_app(sub_valid_until=self.today + dt.timedelta(days=30), sub_max_users=2)
-        self.assertTrue(self.client.login(username="second", password="pw"))
-        self.client.logout()
-        resp = self.client.post("/login/", {"username": "third", "password": "pw"})
-        self.assertContains(resp, "allows 2 users")
-        self.assertTrue(self.client.login(username="admin", password="pw"))  # administrators always
+    def test_codes_need_the_secret(self):
+        with override_settings(RENEWAL_SECRET=""):
+            with self.assertRaises(renewal_codes.CodeError):
+                renewal_codes.make_code("AAAAA-BBBBB", self.today, self.today)
+            self.client.force_login(self.admin)
+            self.assertContains(self.client.get("/settings/app/?tab=subscription"), "RENEWAL_SECRET is missing")
+
+    def test_only_the_master_makes_codes_and_sets_the_date(self):
+        install_id = self.install_id()
+        self.client.force_login(self.admin)
+        page = self.client.get("/settings/app/?tab=subscription")
+        self.assertNotContains(page, "Make a renewal code")
+        self.client.post("/settings/app/", {"tab": "subscription", "action": "set_date", "expires_on": "2099-01-01"})
+        self.assertNotEqual(AppSettings.load().sub_valid_until, dt.date(2099, 1, 1))
+        self.client.force_login(self.make_master())
+        page = self.client.get("/settings/app/?tab=subscription")
+        self.assertContains(page, "Make a renewal code")
+        resp = self.client.post(
+            "/settings/app/",
+            {
+                "tab": "subscription",
+                "action": "make_code",
+                "install_id": install_id.lower(),
+                "expires_on": "2029-12-09",
+            },
+        )
+        self.assertContains(resp, "9 December 2029")
+        code = resp.context["made"]["code"]
+        self.assertEqual(renewal_codes.read_code(code, install_id)[0], dt.date(2029, 12, 9))
+        self.client.post(
+            "/settings/app/",
+            {"tab": "subscription", "action": "set_date", "expires_on": "2031-03-31", "note": "Paid 2031"},
+        )
+        self.assertEqual(AppSettings.load().sub_valid_until, dt.date(2031, 3, 31))
+        self.client.post("/settings/app/", {"tab": "subscription", "action": "set_date", "no_expiry": "1"})
+        self.assertIsNone(AppSettings.load().sub_valid_until)
+        history = self.client.get("/settings/app/?tab=subscription")
+        self.assertContains(history, "Paid 2031")
+        self.assertContains(history, "Master login")
+
+    def test_master_is_hidden_from_administrators(self):
+        master = self.make_master()
+        self.client.force_login(self.admin)
+        users = self.client.get("/admin/auth/user/")
+        self.assertNotContains(users, f">{master.username}<")
+        self.assertEqual(self.client.get(f"/admin/auth/user/{master.pk}/change/").status_code, 302)
+        self.assertEqual(self.client.get("/settings/app/?tab=backup").context["tab"], "general")
+        self.client.force_login(master)
+        self.assertContains(self.client.get("/admin/auth/user/"), f">{master.username}<")
+
+    def test_make_renewal_code_command(self):
+        out = io.StringIO()
+        from django.core.management import call_command
+
+        call_command("make_renewal_code", "k7qma-2xf4r", "09/12/2029", stdout=out)
+        code = out.getvalue().split("Renewal code    : ")[1].strip()
+        self.assertEqual(renewal_codes.read_code(code, "K7QMA-2XF4R")[0], dt.date(2029, 12, 9))
 
 
 class AppSettingsPageTests(Base):
     def test_only_administrators(self):
         self.client.force_login(self.writer)
         self.assertEqual(self.client.get("/settings/app/").status_code, 302)
-        self.assertEqual(self.client.get("/settings/app/backup/").status_code, 302)
         self.client.force_login(self.admin)
-        for tab in ("general", "theme", "subscription", "security", "activity"):
-            self.assertEqual(self.client.get(f"/settings/app/?tab={tab}").status_code, 200, tab)
-        backup = self.client.get("/settings/app/backup/")
-        data = json.loads(b"".join(backup.streaming_content))
-        self.assertTrue(any(row["model"] == "core.appsettings" for row in data))
+        for tab in ("general", "theme", "subscription", "security"):
+            self.assertEqual(self.client.get(f"/settings/app/?tab={tab}").context["tab"], tab)
+        self.assertEqual(self.client.get("/settings/app/backup/").status_code, 404)  # phone app only
 
-    def test_theme_is_applied_and_unreadable_colours_refused(self):
+    def test_database_activity_and_backup_only_for_the_master(self):
         self.client.force_login(self.admin)
-        base = {"tab": "theme", "header_color": "#163c69", "background_color": "#f3f6fa", "base_font_size": 16}
-        self.client.post("/settings/app/", {**base, "primary_color": "#ffff00"})
-        self.assertNotEqual(AppSettings.load().primary_color, "#ffff00")
-        self.client.post("/settings/app/", {**base, "primary_color": "#1d4e89"})
-        self.assertContains(self.client.get("/"), "--pms-green:#1d4e89")
+        page = self.client.get("/settings/app/")
+        for tab in ("database", "modules", "backup", "activity"):
+            self.assertNotContains(page, f'href="?tab={tab}"')
+            self.assertEqual(self.client.get(f"/settings/app/?tab={tab}").context["tab"], "general", tab)
+        self.client.post("/settings/app/", {"tab": "database", "action": "db_env"})
+        self.assertEqual(self.client.get("/admin/core/activitylog/").status_code, 403)
+        self.client.force_login(self.make_master())
+        page = self.client.get("/settings/app/")
+        for tab in ("modules", "backup", "activity"):
+            self.assertContains(page, f'href="?tab={tab}"')
+            self.assertEqual(self.client.get(f"/settings/app/?tab={tab}").context["tab"], tab)
+        self.assertEqual(self.client.get("/admin/core/activitylog/").status_code, 200)
+
+    def test_any_theme_colour_with_readable_text(self):
+        self.client.force_login(self.admin)
+        base = {"tab": "theme", "header_color": "#fff59d", "background_color": "#f3f6fa", "base_font_size": 16}
+        self.client.post("/settings/app/", {**base, "primary_color": "#ffeb3b"})
+        app = AppSettings.load()
+        self.assertEqual((app.primary_color, app.header_color), ("#ffeb3b", "#fff59d"))
+        page = self.client.get("/")
+        self.assertContains(page, "--pms-on-green:#1f2328")  # dark text on a yellow button
+        self.assertContains(page, "--pms-on-head:#1f2328")
+        self.client.post("/settings/app/", {**base, "primary_color": "#1d4e89", "background_color": "#101010"})
+        self.assertNotEqual(AppSettings.load().background_color, "#101010")  # page background must stay light
+        preview = self.client.post(
+            "/settings/app/theme-preview/",
+            {"primary_color": "#1d4e89", "header_color": "#163c69", "background_color": "#f3f6fa"},
+        ).json()
+        self.assertEqual(preview["vars"]["--pms-on-green"], "#ffffff")
+        self.assertContains(self.client.get("/settings/app/?tab=theme"), 'id="cp-palette"')
+
+    def test_password_boxes_get_the_eye(self):
+        self.assertContains(self.client.get("/login/"), "js/password-eye.js")
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get("/admin/auth/user/add/"), "js/password-eye.js")
 
     def test_profile_logo_and_text_size(self):
         from PIL import Image
@@ -157,175 +258,164 @@ class AppSettingsPageTests(Base):
 
 
 # ---------------------------------------------------------------------------
-# Valid till date: typed by the administrator or fetched from an API
+# App Settings > Modules: the master login turns modules off / on
 # ---------------------------------------------------------------------------
-import http.server  # noqa: E402
-import json  # noqa: E402
-import threading  # noqa: E402
-
-from django.test import override_settings  # noqa: E402
-
-from . import subscription_api  # noqa: E402
-
-
-class _Api(http.server.BaseHTTPRequestHandler):
-    body = b"{}"
-    status = 200
-    seen = []
-
-    def do_GET(self):  # noqa: N802
-        _Api.seen.append((self.path, self.headers.get("Authorization")))
-        self.send_response(_Api.status)
-        self.end_headers()
-        self.wfile.write(_Api.body)
-
-    def log_message(self, *args):
-        pass
-
-
-@override_settings(SUBSCRIPTION_API_SYNC=True)
-class SubscriptionApiTests(Base):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.server = http.server.HTTPServer(("127.0.0.1", 0), _Api)
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
-        cls.url = f"http://127.0.0.1:{cls.server.server_port}/pms/licence"
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        super().tearDownClass()
-
-    def setUp(self):
-        super().setUp()
-        _Api.status, _Api.seen = 200, []
-        subscription_api._started["done"] = False
-        self.client.force_login(self.admin)
-
-    def answer(self, data):
-        _Api.body = (json.dumps(data) if not isinstance(data, str) else data).encode()
-
-    def save(self, **fields):
-        data = {
-            "tab": "subscription",
-            "action": "save",
-            "sub_api_field": "valid_until",
-            "sub_api_interval_hours": 12,
-            "sub_max_users": 0,
-            **fields,
-        }
+class ModuleSwitchTests(Base):
+    def switch(self, key, on):
+        data = {"tab": "modules", "key": key}
+        if on:
+            data["enabled"] = "1"
         return self.client.post("/settings/app/", data, follow=True)
 
-    def test_manual_date_by_administrator(self):
-        self.save(sub_valid_until="2027-01-31", sub_max_users=5)
-        app = AppSettings.load()
-        self.assertEqual((app.sub_valid_until, app.sub_max_users), (dt.date(2027, 1, 31), 5))
-        self.assertEqual(licence.status(app).state, "active")
+    def test_master_turns_a_module_off_and_on(self):
+        master = self.make_master()
+        self.client.force_login(master)
+        self.assertContains(self.client.get("/settings/app/?tab=modules"), 'id="mod-harvests"')
+        self.assertContains(self.switch("harvests", False), "now off")
+        self.assertEqual(self.client.get("/m/harvests/").status_code, 200)  # the master still opens it
+        self.client.force_login(self.writer)
+        for url in ("/m/harvests/", "/m/harvests/add/", "/admin/estate/harvest/"):
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 403, url)
+        self.assertContains(self.client.get("/m/harvests/"), "turned off", status_code=403)
+        page = self.client.get("/")
+        self.assertContains(page, 'id="modules-off"')
+        self.assertContains(page, '"harvests"')
+        # an administrator can't switch it back
+        self.client.force_login(self.admin)
+        self.switch("harvests", True)
+        self.assertEqual(self.client.get("/m/harvests/").status_code, 403)
+        self.client.force_login(master)
+        self.assertContains(self.switch("harvests", True), "on again")
+        self.client.force_login(self.writer)
+        self.assertEqual(self.client.get("/m/harvests/").status_code, 200)
+        self.assertNotContains(self.client.get("/"), 'id="modules-off"')
 
-    def test_far_off_date_keeps_its_full_year(self):
-        from core import dates
+    def test_the_longest_address_decides(self):
+        from . import modules
 
-        for typed in ("01-06-2067", "01/06/2067"):
-            r = self.save(sub_valid_until=typed)
-            app = AppSettings.load()
-            self.assertEqual(app.sub_valid_until, dt.date(2067, 6, 1), typed)
-            self.assertEqual(licence.status(app).state, "active")
-            # shown in full, so saving the page again keeps 2067 (not 1967)
-            self.assertContains(r, 'value="01/06/2067"')
-            self.assertContains(r, "01/06/2067")
-        self.save(sub_valid_until="01/06/2067")
-        self.assertEqual(AppSettings.load().sub_valid_until, dt.date(2067, 6, 1))
-        # elsewhere: two digits only where they read back as the same year
-        self.assertEqual(dates.fmt(dt.date(2026, 10, 13)), "13/10/26")
-        self.assertEqual(dates.fmt(dt.date(2067, 6, 1)), "01/06/2067")
-        self.assertEqual(dates.fmt(dt.date(1965, 6, 15)), "15/06/65")
-        self.assertEqual(dates.parse(dates.fmt(dt.date(1925, 1, 2))), dt.date(1925, 1, 2))
+        self.assertEqual(modules.module_for("/m/attendance/daily/"), "attendance-daily")
+        self.assertEqual(modules.module_for("/m/attendance/calendar/"), "attendance")
+        self.assertEqual(modules.module_for("/m/payroll/generate/"), "payroll-generate")
+        self.assertEqual(modules.module_for("/m/payroll/7/payslip/"), "salary-payments")
+        self.assertEqual(modules.module_for("/m/units/"), "lists")
+        self.assertIsNone(modules.module_for("/"))
+        self.assertIsNone(modules.module_for("/settings/app/"))
+        ModuleSetting.objects.create(key="attendance", enabled=False)
+        self.client.force_login(self.writer)
+        self.assertEqual(self.client.get("/m/attendance/calendar/").status_code, 403)
+        self.assertEqual(self.client.get("/m/attendance/daily/").status_code, 200)
 
-    def test_api_sets_the_date_and_ignores_typed_values(self):
-        self.answer({"valid_until": "2027-06-30", "max_users": 8, "plan": "Gold"})
-        resp = self.save(
-            sub_api_enabled="on", sub_api_url=self.url, sub_api_token="s3cret", sub_valid_until="2099-12-31"
+    def test_no_add_new_for_a_module_that_is_off(self):
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get("/m/harvests/add/"), "/m/blocks/add/?popup=1")
+        ModuleSetting.objects.create(key="blocks", enabled=False)
+        self.assertNotContains(self.client.get("/m/harvests/add/"), "/m/blocks/add/?popup=1")
+
+    def test_leaving_demo_mode_always_works(self):
+        ModuleSetting.objects.create(key="demo", enabled=False)
+        self.client.force_login(self.writer)
+        self.assertEqual(self.client.get("/settings/demo/").status_code, 403)
+        self.assertEqual(self.client.post("/settings/demo/", {"action": "disable"}).status_code, 302)
+
+
+# ---------------------------------------------------------------------------
+# App Settings > Backup & restore (master login only)
+# ---------------------------------------------------------------------------
+class BackupTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.master = self.make_master()
+        self.set_app(backup_dir=str(self.dir), install_id="K7QMA-2XF4R")
+
+    def test_only_the_master(self):
+        self.client.force_login(self.admin)
+        self.client.post("/settings/app/", {"tab": "backup", "action": "backup_now"})
+        self.assertFalse(any(self.dir.rglob("pms_backup_*")))
+        self.client.force_login(self.master)
+        self.assertContains(self.client.get("/settings/app/?tab=backup"), "Back up now")
+
+    def test_monthly_and_yearly_backups(self):
+        from . import backups
+
+        made = backups.run_due_backups()
+        self.assertEqual(sorted(m["kind"] for m in made), ["monthly", "yearly"])
+        self.assertEqual(backups.run_due_backups(), [])  # not twice in the same month
+        stamp = timezone.localtime().strftime("%Y-%m")
+        self.assertTrue(any((self.dir / "monthly").glob(f"pms_backup_{stamp}.*")))
+
+    def test_restore_needs_confirmation_and_a_known_file(self):
+        self.client.force_login(self.master)
+        resp = self.client.post(
+            "/settings/app/", {"tab": "backup", "action": "restore", "file": "manual/x"}, follow=True
         )
+        self.assertContains(resp, "Please confirm the restore")
+        resp = self.client.post(
+            "/settings/app/", {"tab": "backup", "action": "restore", "file": "../x.json", "confirm": "yes"}, follow=True
+        )
+        self.assertContains(resp, "Unknown backup file")
+
+
+class BackupRestoreTests(TransactionTestCase):
+    """A real restore (pg_restore replaces the tables), so the data must really be saved: not in a test
+    transaction. The starting data (themes, labels ...) is put back after the test."""
+
+    serialized_rollback = True
+
+    def setUp(self):
+        User = get_user_model()
+        self.admin = User.objects.create_superuser("admin", "admin@example.com", "pw")
+        self.writer = User.objects.create_user("writer", password="pw")
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.master = Base.make_master(self)
+        AppSettings.load()
+        self.set_app(backup_dir=str(self.dir), install_id="K7QMA-2XF4R")
+
+    set_app = Base.set_app
+
+    def test_back_up_download_and_restore(self):
+        from estate.models import Block
+
+        Block.objects.create(name="Before", area_acres=1, plant_count=0)
+        self.client.force_login(self.master)
+        self.client.post("/settings/app/", {"tab": "backup", "action": "backup_now"})
+        files = list((self.dir / "manual").glob("pms_backup_*"))
+        self.assertEqual(len(files), 1)
+        rel = f"manual/{files[0].name}"
+        resp = self.client.get(f"/settings/app/backups/download/?file={rel}")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.client.get("/settings/app/backups/download/?file=../../etc/passwd").status_code, 404)
+        # changes after the backup ...
+        Block.objects.create(name="After", area_acres=1, plant_count=0)
+        self.writer.delete()
+        self.set_app(estate_name="Changed later", sub_valid_until=dt.date(2030, 1, 1), primary_color="#123456")
+        SubscriptionLog.objects.create(source="master", new_date=dt.date(2030, 1, 1), note="kept")
+        # ... are undone, except the master login, subscription, theme and backup settings
+        resp = self.client.post(
+            "/settings/app/", {"tab": "backup", "action": "restore", "file": rel, "confirm": "yes"}, follow=True
+        )
+        self.assertContains(resp, "Database restored")
+        self.assertEqual(list(Block.objects.values_list("name", flat=True)), ["Before"])
+        self.assertTrue(get_user_model().objects.filter(username="writer").exists())
         app = AppSettings.load()
-        self.assertEqual((app.sub_valid_until, app.sub_max_users, app.sub_plan), (dt.date(2027, 6, 30), 8, "Gold"))
-        self.assertContains(resp, "30/06/27")
-        path, auth = _Api.seen[-1]
-        self.assertIn(f"install_id={app.install_id}", path)
-        self.assertEqual(auth, "Bearer s3cret")
-
-    def test_checked_when_the_app_starts_then_every_interval(self):
-        self.answer({"valid_until": "2027-06-30"})
-        self.set_app(sub_api_enabled=True, sub_api_url=self.url)
-        self.client.get("/")  # first request after start
-        self.assertEqual(len(_Api.seen), 1)
-        self.client.get("/")  # within the interval: no new call
-        self.assertEqual(len(_Api.seen), 1)
-        AppSettings.objects.filter(pk=1).update(sub_api_checked_at=timezone.now() - dt.timedelta(hours=13))
-        self.client.get("/")
-        self.assertEqual(len(_Api.seen), 2)
-
-    def test_nested_field_and_plain_text(self):
-        self.set_app(sub_api_enabled=True, sub_api_url=self.url, sub_api_field="data.valid_until")
-        self.answer({"data": {"valid_until": "31-12-2027", "max_users": "3"}})
-        self.assertTrue(subscription_api.check(AppSettings.load())[0])
-        self.assertEqual(AppSettings.load().sub_valid_until, dt.date(2027, 12, 31))
-        self.answer("2028-01-15")
-        self.assertTrue(subscription_api.check(AppSettings.load())[0])
-        self.assertEqual(AppSettings.load().sub_valid_until, dt.date(2028, 1, 15))
-
-    def test_failure_keeps_the_last_date(self):
-        self.set_app(sub_api_enabled=True, sub_api_url=self.url, sub_valid_until=dt.date(2027, 5, 1))
-        for status, body in ((500, "{}"), (200, '{"other": 1}'), (200, '{"valid_until": "soon"}')):
-            _Api.status = status
-            self.answer(body)
-            ok, message = subscription_api.check(AppSettings.load())
-            self.assertFalse(ok, body)
-        app = AppSettings.load()
-        self.assertEqual(app.sub_valid_until, dt.date(2027, 5, 1))
-        self.assertTrue(app.sub_api_message)
-        self.set_app(sub_api_url="http://127.0.0.1:9/nothing")  # unreachable
-        self.assertFalse(subscription_api.check(AppSettings.load())[0])
-        self.assertEqual(AppSettings.load().sub_valid_until, dt.date(2027, 5, 1))
-
-    def test_only_web_urls(self):
-        self.set_app(sub_api_enabled=True, sub_api_url="file:///etc/passwd")
-        ok, message = subscription_api.check(AppSettings.load())
-        self.assertFalse(ok)
-        resp = self.save(sub_api_enabled="on", sub_api_url="")
-        self.assertContains(resp, "Enter the API URL")
-
-    def test_switching_the_api_off_allows_typing_again(self):
-        self.answer({"valid_until": "2027-06-30"})
-        self.save(sub_api_enabled="on", sub_api_url=self.url)
-        self.save(sub_api_url=self.url, sub_valid_until="2027-09-30")
-        app = AppSettings.load()
-        self.assertEqual((app.sub_api_enabled, app.sub_valid_until), (False, dt.date(2027, 9, 30)))
-
-    def test_licence_key_fills_the_date(self):
-        pem = _vendor_key()
-        self.client.get("/")
-        app = AppSettings.load()
-        key = licence.issue(pem, "X", dt.date(2027, 8, 31), install_id=app.install_id, max_users=4)
-        self.client.post("/settings/app/", {"tab": "subscription", "action": "licence", "licence_key": key})
-        app = AppSettings.load()
-        self.assertEqual((app.sub_valid_until, app.sub_max_users), (dt.date(2027, 8, 31), 4))
-
-    @override_settings(SUBSCRIPTION_MANUAL_ALLOWED=False)
-    def test_vendor_locked_installation(self):
-        self.answer({"valid_until": "2027-02-28"})
-        with override_settings(SUBSCRIPTION_API_URL=self.url):
-            self.save(sub_api_url="http://example.invalid/", sub_valid_until="2099-12-31")
-            app = AppSettings.load()
-            self.assertNotEqual(app.sub_valid_until, dt.date(2099, 12, 31))  # typing is ignored
-            self.client.get("/")  # the API is always on and uses the server's URL
-            self.assertEqual(AppSettings.load().sub_valid_until, dt.date(2027, 2, 28))
+        self.assertNotEqual(app.estate_name, "Changed later")
+        self.assertEqual(
+            (app.sub_valid_until, app.primary_color, app.install_id, app.backup_dir),
+            (dt.date(2030, 1, 1), "#123456", "K7QMA-2XF4R", str(self.dir)),
+        )
+        self.assertTrue(SubscriptionLog.objects.filter(note="kept").exists())
+        self.assertTrue(MasterAccount.objects.filter(user__username=self.master.username).exists())
+        self.assertTrue(any((self.dir / "before-restore").glob("pms_backup_*")))
+        # the master is still logged in
+        self.assertEqual(self.client.get("/settings/app/?tab=backup").status_code, 200)
 
 
 # ---------------------------------------------------------------------------
 # App Settings > Database: another PostgreSQL database for the real data
 # ---------------------------------------------------------------------------
-import tempfile  # noqa: E402
 import unittest  # noqa: E402
 import uuid  # noqa: E402
 
@@ -367,7 +457,7 @@ class DatabaseSwitchTests(Base):
         self.settings_ctx = override_settings(DB_SWITCH_DIR=self.dir)
         self.settings_ctx.enable()
         self.addCleanup(self.settings_ctx.disable)
-        self.client.force_login(self.admin)
+        self.client.force_login(self.make_master())
 
     def _drop(self):
         with _admin_conn() as c:
@@ -399,12 +489,18 @@ class DatabaseSwitchTests(Base):
         with dbswitch.connect(cfg) as c:
             name = c.execute("select estate_name from core_appsettings").fetchone()[0]
             user = c.execute("select username, password, is_superuser from auth_user").fetchall()
+            masters = c.execute("select count(*) from core_masteraccount").fetchone()[0]
             employees = c.execute("select count(*) from estate_employee").fetchone()[0]
             labels = c.execute("select count(*) from core_label").fetchone()[0]
         self.assertEqual(name, "Kumbalamthanam Estate")
-        self.assertEqual(user, [(self.admin.username, self.admin.password, True)])
+        master = MasterAccount.objects.select_related("user").first().user
+        self.assertEqual(
+            sorted(user),
+            [(master.username, master.password, True)],  # only the master login switches: it is copied in
+        )
         self.assertEqual(employees, 0)
         self.assertGreater(labels, 0)
+        self.assertEqual(masters, 1)
         # a second switch to it: it already has tables, nothing is copied again
         r = self.post(action="db_test", NAME=self.name)
         self.assertContains(r, "It already has the app")
@@ -431,7 +527,7 @@ class DatabaseRestartNoteTests(Base):
         ctx = override_settings(DB_SWITCH_DIR=self.dir)
         ctx.enable()
         self.addCleanup(ctx.disable)
-        self.client.force_login(self.admin)
+        self.client.force_login(self.make_master())
 
     def test_pending_warning_hidden_while_the_app_restarts_itself(self):
         from unittest import mock

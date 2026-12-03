@@ -60,18 +60,64 @@ def contrast(c1, c2):
     return (l1 + 0.05) / (l2 + 0.05)
 
 
+WHITE, INK = "#ffffff", "#1f2328"
+
+
+def text_on(color):
+    """White or dark text, whichever reads better on this colour."""
+    return WHITE if contrast(color, WHITE) >= contrast(color, INK) else INK
+
+
+def readable_on_white(color, start=0.0):
+    """The colour darkened (at least `start`) until text in it can be read on white."""
+    amount, shade = start, mix(color, "#000000", start)
+    while contrast(shade, WHITE) < 4.5 and amount < 0.95:
+        amount += 0.05
+        shade = mix(color, "#000000", amount)
+    return shade
+
+
+def theme_vars(primary, header, background):
+    """CSS variables for the three theme colours. Any colours work: lighter / darker shades are worked
+    out, text on the main and top bar colours turns dark on light picks, and text in the main colour
+    is darkened until it can be read on white."""
+    p, head, bg = primary.lower(), header.lower(), background.lower()
+    r, g, b = _rgb(p)
+    ink = readable_on_white(p)
+    p2 = mix(p, WHITE, 0.15)
+    on_head = text_on(head)
+    # the top bar runs from the top bar colour to a lighter main colour; if the text that suits the two
+    # ends differs, it stays one colour so its text is readable all along
+    head_2 = p2 if text_on(p2) == on_head else head
+    return {
+        "--pms-green": p,
+        "--pms-green-2": p2,
+        "--pms-green-dark": mix(p, "#000000", 0.2),
+        "--pms-leaf": mix(p, WHITE, 0.9),
+        "--pms-on-green": text_on(p),
+        "--pms-ink": ink,
+        "--pms-ink-2": mix(ink, WHITE, 0.15),
+        "--pms-bg": bg,
+        "--pms-head": head,
+        "--pms-head-2": head_2,
+        "--pms-on-head": on_head,
+        "--bs-primary": p,
+        "--bs-primary-rgb": f"{r},{g},{b}",
+        "--bs-link-color": ink,
+        "--bs-link-color-rgb": ",".join(str(c) for c in _rgb(ink)),
+        "--bs-link-hover-color": mix(ink, "#000000", 0.2),
+    }
+
+
 def theme_css(app, text_size=100):
     """CSS variables for the chosen colours, font and text size (inserted in every page)."""
-    p, head, bg = app.primary_color, app.header_color, app.background_color
-    r, g, b = _rgb(p)
     font = app.font.css_stack if app.font_id and app.font else 'system-ui, -apple-system, "Segoe UI", Roboto, Arial'
     font = "".join(ch for ch in font if ch not in "<>{};")  # stays inside the CSS value
     size = app.base_font_size * text_size / 100
+    colours = theme_vars(app.primary_color, app.header_color, app.background_color)
     return (
         ":root{"
-        f"--pms-green:{p};--pms-green-2:{mix(p, '#ffffff', 0.15)};--pms-green-dark:{mix(p, '#000000', 0.2)};"
-        f"--pms-leaf:{mix(p, '#ffffff', 0.9)};--pms-bg:{bg};--pms-head:{head};"
-        f"--bs-primary:{p};--bs-primary-rgb:{r},{g},{b};--bs-link-color:{p};--bs-link-color-rgb:{r},{g},{b};"
-        f'--pms-font:{font},"PMS Malayalam","PMS Tamil","PMS Devanagari",sans-serif;'
-        f"--pms-size:{size:.1f}px}}"
+        + "".join(f"{k}:{v};" for k, v in colours.items())
+        + f'--pms-font:{font},"PMS Malayalam","PMS Tamil","PMS Devanagari",sans-serif;'
+        + f"--pms-size:{size:.1f}px}}"
     )

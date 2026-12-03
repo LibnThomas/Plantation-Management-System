@@ -5,9 +5,9 @@ import io
 from django import forms
 from django.conf import settings
 
-from estate.forms import DateInput, StyledModelForm, style_fields
+from estate.forms import StyledModelForm, style_fields
 
-from . import appsettings, licence
+from . import appsettings
 from .i18n import ui
 from .models import AppSettings
 
@@ -90,11 +90,8 @@ class ThemeForm(StyledModelForm):
 
     def clean(self):
         data = super().clean()
-        # white text sits on the main and top bar colours; dark text on the page background
-        for name in ("primary_color", "header_color"):
-            color = data.get(name)
-            if color and appsettings.contrast(color, "#ffffff") < 3:
-                self.add_error(name, ui("This colour is too light: white text on it would be hard to read."))
+        # any main / top bar colour works: the text on it turns dark or light by itself (appsettings.theme_vars).
+        # The page background carries dark text, so it has to stay light.
         bg = data.get("background_color")
         if bg and appsettings.contrast(bg, "#1d2b22") < 7:
             self.add_error("background_color", ui("This colour is too dark for a page background."))
@@ -105,72 +102,6 @@ class SecurityForm(StyledModelForm):
     class Meta:
         model = AppSettings
         fields = ["session_timeout_minutes"]
-
-
-class LicenceForm(forms.Form):
-    licence_key = forms.CharField(widget=forms.Textarea(attrs={"rows": 3, "class": "form-control licence-key"}))
-
-    def __init__(self, *args, install_id="", **kwargs):
-        super().__init__(*args, **kwargs)
-        self.install_id = install_id
-        self.fields["licence_key"].label = ui("New licence key")
-        self.payload = None
-
-    def clean_licence_key(self):
-        key = "".join(self.cleaned_data["licence_key"].split())
-        try:
-            self.payload = licence.decode(key, self.install_id)
-        except licence.LicenceError as e:
-            raise forms.ValidationError(ui(str(e))) from None
-        return key
-
-
-class SubscriptionForm(StyledModelForm):
-    """Valid till date: typed by the administrator (API off) or fetched from the API (API on)."""
-
-    class Meta:
-        model = AppSettings
-        fields = [
-            "sub_api_enabled",
-            "sub_valid_until",
-            "sub_max_users",
-            "sub_api_url",
-            "sub_api_token",
-            "sub_api_field",
-            "sub_api_interval_hours",
-        ]
-        widgets = {
-            "sub_valid_until": DateInput(full_year=True),
-            "sub_api_token": forms.PasswordInput(render_value=False),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["sub_api_token"].help_text = ui(
-            "Sent as 'Authorization: Bearer …'. Leave blank to keep the saved one."
-        )
-        self.fields["sub_api_token"].widget.attrs["autocomplete"] = "new-password"
-        self.fields["sub_max_users"].required = False
-        self.locked = not settings.SUBSCRIPTION_MANUAL_ALLOWED
-        if self.locked:  # vendor-controlled installation: only the API sets the date
-            for name in self.fields:
-                self.fields[name].disabled = True
-
-    def clean_sub_max_users(self):
-        return self.cleaned_data.get("sub_max_users") or 0
-
-    def clean_sub_api_token(self):
-        return self.cleaned_data.get("sub_api_token") or self.instance.sub_api_token
-
-    def clean(self):
-        data = super().clean()
-        if data.get("sub_api_enabled") and not self.locked:
-            if not data.get("sub_api_url") and not settings.SUBSCRIPTION_API_URL:
-                self.add_error("sub_api_url", ui("Enter the API URL, or switch the API off."))
-            # the API owns these values: what was typed is ignored
-            data["sub_valid_until"] = self.instance.sub_valid_until
-            data["sub_max_users"] = self.instance.sub_max_users
-        return data
 
 
 class DatabaseForm(forms.Form):

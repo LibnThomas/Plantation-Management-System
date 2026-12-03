@@ -10,3 +10,4 @@ logs/
 static/app/*.apk
 Claude outputs/
 database.local.json
+backups/

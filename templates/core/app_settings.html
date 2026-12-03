@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% load core_tags estate_tags static %}
 {% block title %}{% t "App Settings" %}{% endblock %}
 {% block content %}
-<div class="page-head">
+<div class="page-head" data-keep-place>{# buttons that send a form keep the page where it is (js/keep-place.js) #}
   <div><h1><i class="bi bi-sliders text-primary"></i> {% t "App Settings" %}</h1>
     <div class="text-muted small">{% t "Only administrators can see this page. Changes apply to everyone." %}</div></div>
 </div>
@@ -50,9 +50,36 @@
       {% endfor %}
     </div>
     <div class="d-none">{{ form.theme_preset }}</div>
+    <div class="small fw-semibold mb-1">{% t "My colours" %} <span class="fw-normal text-muted">· {% t "pick any colour; lighter and darker shades and readable text are worked out for you" %}</span></div>
+    <div class="mb-3" id="colour-rows">
+      {% for name, hint in colour_rows %}{% with f=form|field:name %}
+      <div class="colour-row">
+        <input type="color" class="sys-picker" name="{{ f.html_name }}" id="{{ f.auto_id }}" value="{{ f.value|default:'#000000' }}" tabindex="-1" aria-hidden="true">
+        <button type="button" class="swatch-btn" data-for="{{ f.auto_id }}" aria-label="{{ f.label }}" aria-expanded="false" aria-controls="cp"><span></span></button>
+        <div><div class="name">{{ f.label }}</div><div class="small text-muted">{{ hint }}</div>
+          {% for e in f.errors %}<div class="small text-danger">{{ e }}</div>{% endfor %}</div>
+        <input class="form-control form-control-sm hex" data-for="{{ f.auto_id }}" maxlength="7" spellcheck="false" aria-label="{{ f.label }}">
+      </div>{% endwith %}{% endfor %}
+      <div class="cp" id="cp" hidden role="dialog" aria-label="{% t 'Colour picker' %}">
+        <div class="cp-top">
+          <div class="cp-sv" id="cp-sv" tabindex="0" aria-label="{% t 'Shade: left / right for strength, up / down for brightness' %}"><div class="cp-dot" id="cp-sv-dot"></div></div>
+          <div class="cp-side">
+            <div class="cp-now" id="cp-now"></div>
+            <input id="cp-hex" class="form-control" maxlength="7" spellcheck="false" aria-label="{% t 'Colour code' %}">
+            <div class="cp-rgb" id="cp-rgb"></div>
+          </div>
+        </div>
+        <div class="cp-hue" id="cp-hue" tabindex="0" aria-label="{% t 'Colour: left / right' %}"><div class="cp-dot" id="cp-hue-dot"></div></div>
+        <div class="cp-label">{% t "Ready colours" %}</div>
+        <div class="cp-palette" id="cp-palette"></div>
+        <div class="cp-actions">
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="cp-system" title="{% t "Open your computer's own colour picker (it has a colour dropper)" %}"><i class="bi bi-eyedropper"></i> {% t "Computer's picker" %}</button>
+          <button type="button" class="btn btn-sm btn-primary" id="cp-done">{% t "Done" %}</button>
+        </div>
+      </div>
+      <div class="theme-hint mt-2" id="theme-hint" data-idle="{% t 'Change a colour to see the whole page in it before you save.' %}" data-on="{% t 'Previewing - not saved yet. Press Save to keep these colours.' %}">{% t "Change a colour to see the whole page in it before you save." %}</div>
+    </div>
     <div class="row g-3">
-      {% for name in "primary_color header_color background_color"|split %}{% with f=form|field:name %}
-      <div class="col-4">{% include "core/_field.html" %}</div>{% endwith %}{% endfor %}
       {% with f=form.font %}<div class="col-md-8">{% include "core/_field.html" %}</div>{% endwith %}
       {% with f=form.base_font_size %}<div class="col-md-4">{% include "core/_field.html" %}</div>{% endwith %}
     </div>
@@ -60,17 +87,19 @@
   </div><div class="card-footer bg-white d-flex gap-2">
     <button class="btn btn-primary"><i class="bi bi-check2"></i> {% t "Save" %}</button>
     <button type="button" class="btn btn-outline-secondary" id="theme-reset">{% t "Undo changes" %}</button>
+    <span class="ms-auto d-none d-md-inline small text-muted align-self-center">{% t "Only you see the preview until you save." %}</span>
   </div></form>
   </div>
   <div class="col-lg-5">
     <div class="card"><div class="card-header">{% t "Preview" %}</div><div class="card-body" id="theme-preview">
-      <div class="rounded p-3" data-preview="bg" style="background:{{ app.background_color }}">
-        <div class="rounded-top px-3 py-2 text-white fw-semibold" data-preview="head" style="background:{{ app.header_color }}">{% if APP.logo_type %}<img class="app-logo" src="{% url 'core:logo' %}?v={{ APP.updated_at|date:'U' }}" alt="">{% else %}<img class="app-logo" src="{% static_v 'icons/icon-96.png' %}" alt="">{% endif %} {{ ESTATE_NAME }}</div>
+      <div class="rounded p-3" data-preview="bg" style="background:var(--pms-bg)">
+        <div class="rounded-top px-3 py-2 fw-semibold" data-preview="head" style="background:linear-gradient(90deg,var(--pms-head),var(--pms-head-2));color:var(--pms-on-head)">{% if APP.logo_type %}<img class="app-logo" src="{% url 'core:logo' %}?v={{ APP.updated_at|date:'U' }}" alt="">{% else %}<img class="app-logo" src="{% static_v 'icons/icon-96.png' %}" alt="">{% endif %} {{ ESTATE_NAME }}</div>
         <div class="bg-white rounded-bottom p-3" data-preview="font">
           <div class="fw-semibold mb-2">{% t "Dashboard" %}</div>
           <p class="small mb-2">{% t "Workers today" %}: <strong>22 / 24</strong></p>
-          <span class="btn btn-sm text-white" data-preview="primary" style="background:{{ app.primary_color }}">{% t "Save" %}</span>
-          <span class="btn btn-sm" data-preview="outline" style="color:{{ app.primary_color }};border-color:{{ app.primary_color }}">{% t "Cancel" %}</span>
+          <p class="small mb-2"><a href="#" onclick="return false">{% t "Report Builder" %}</a> · <span class="badge-soft badge">{% t "Active" %}</span></p>
+          <span class="btn btn-sm btn-primary" data-preview="primary">{% t "Save" %}</span>
+          <span class="btn btn-sm btn-outline-primary" data-preview="outline">{% t "Cancel" %}</span>
         </div>
       </div>
     </div></div>
@@ -79,63 +108,108 @@
 {% endwith %}
 
 {% elif tab == "subscription" %}
-{% with s=status sf=forms.subscription %}
 <div class="row g-3">
-  <div class="col-lg-5"><div class="card h-100"><div class="card-body">
-    <div class="d-flex justify-content-between align-items-start mb-3">
-      <h5 class="mb-0">{% if s.is_trial %}{% t "Free trial" %}{% elif s.plan %}{{ s.plan }}{% else %}{% t "Subscription" %}{% endif %}</h5>
-      <span class="badge {% if s.state == 'active' or s.state == 'trial' %}text-bg-success{% elif s.state == 'expiring' %}text-bg-warning{% else %}text-bg-danger{% endif %}">{{ state_label }}</span>
-    </div>
-    <table class="table table-sm mb-3">
-      <tr><th class="fw-normal text-muted">{% t "Valid till" %}</th><td class="fw-semibold">{{ s.valid_until|date:"d/m/Y" }}{% if s.days_left >= 0 %} <span class="text-muted small fw-normal">({% t "{n} days left" n=s.days_left %})</span>{% endif %}</td></tr>
-      <tr><th class="fw-normal text-muted">{% t "Updated by" %}</th><td>{% if app.sub_api_enabled or not manual_allowed %}<i class="bi bi-cloud-check"></i> {% t "API (automatic)" %}{% elif app.sub_valid_until %}<i class="bi bi-person-gear"></i> {% t "Administrator (manual)" %}{% else %}{% t "Free trial" %}{% endif %}</td></tr>
-      <tr><th class="fw-normal text-muted">{% t "Read-only from" %}</th><td>{{ s.read_only_from|date:"d/m/Y" }}</td></tr>
-      <tr><th class="fw-normal text-muted">{% t "Users" %}</th><td>{{ users_used }}{% if s.max_users %} / {{ s.max_users }}{% else %} · {% t "no limit" %}{% endif %} <span class="text-muted small">({% t "administrators not counted" %})</span></td></tr>
-      <tr><th class="fw-normal text-muted">{% t "Installation ID" %}</th><td><code class="fs-6">{{ app.install_id }}</code></td></tr>
-      {% if app.sub_api_checked_at %}<tr><th class="fw-normal text-muted">{% t "Last API check" %}</th><td>{{ app.sub_api_checked_at|date:"d/m/y H:i" }}<div class="small {% if app.sub_api_ok_at == app.sub_api_checked_at %}text-success{% else %}text-danger{% endif %}">{{ app.sub_api_message }}</div>
-        {% if app.sub_api_ok_at and app.sub_api_ok_at != app.sub_api_checked_at %}<div class="small text-muted">{% t "Last success" %}: {{ app.sub_api_ok_at|date:"d/m/y H:i" }}</div>{% endif %}</td></tr>{% endif %}
-      {% if s.support %}<tr><th class="fw-normal text-muted">{% t "Support / renewal" %}</th><td>{{ s.support }}</td></tr>{% endif %}
-    </table>
-    <div class="small text-muted">{% t "Before the end date a reminder is shown to everyone. After it there are a few days of grace, then the app becomes read-only until renewal. No data is ever deleted." %}</div>
-  </div></div></div>
+  <div class="col-xl-7">
+    <div class="card mb-3"><div class="card-body">
+      <div class="d-flex gap-3 align-items-center">
+        <div class="sub-ring {{ sub.status }}"><i class="bi {% if sub.status == 'locked' %}bi-lock-fill{% elif sub.status == 'grace' %}bi-exclamation-triangle-fill{% else %}bi-shield-check{% endif %}"></i></div>
+        <div><h5 class="mb-1">{{ sub_title }}
+          {% if sub.status == "locked" %}<span class="badge text-bg-danger">{% t "Locked" %}</span>{% elif sub.status == "grace" %}<span class="badge text-bg-warning">{% t "Warning" %}</span>{% else %}<span class="badge text-bg-success">{% t "OK" %}</span>{% endif %}</h5>
+          <div class="text-muted small">{{ sub_text }}</div></div>
+      </div>
+      {% if sub.status != "none" %}<div class="row g-2 mt-2">
+        {% if sub.status == "active" %}
+        <div class="col-sm-4"><div class="sub-fact"><div class="k">{% t "Valid till" %}</div><div class="v">{{ sub.expires_display }}</div></div></div>
+        <div class="col-sm-4"><div class="sub-fact"><div class="k">{% t "Days left" %}</div><div class="v">{{ sub.days_left }}</div></div></div>
+        <div class="col-sm-4"><div class="sub-fact"><div class="k">{% t "Locks on (after cool-off)" %}</div><div class="v">{{ sub.lock_display }}</div></div></div>
+        {% elif sub.status == "grace" %}
+        <div class="col-sm-4"><div class="sub-fact"><div class="k">{% t "Expired on" %}</div><div class="v">{{ sub.expires_display }}</div></div></div>
+        <div class="col-sm-4"><div class="sub-fact"><div class="k">{% t "Cool-off days left" %}</div><div class="v">{{ sub.grace_days_left }}</div></div></div>
+        <div class="col-sm-4"><div class="sub-fact"><div class="k">{% t "Locks on" %}</div><div class="v">{{ sub.lock_display }}</div></div></div>
+        {% else %}
+        <div class="col-sm-6"><div class="sub-fact"><div class="k">{% t "Expired on" %}</div><div class="v">{{ sub.expires_display }}</div></div></div>
+        <div class="col-sm-6"><div class="sub-fact"><div class="k">{% t "Locked since" %}</div><div class="v">{{ sub.lock_display }}</div></div></div>
+        {% endif %}
+      </div>{% endif %}
+      <div class="small text-muted mt-3">{% t "After the expiry date there are {n} days of daily warnings; then the app is locked (viewing, reports, exports and printing still work) until it is renewed. No data is ever deleted." n=sub.grace_days %}</div>
+    </div></div>
 
-  <div class="col-lg-7">
-  <form method="post" class="card mb-3" id="sub-form">{% csrf_token %}<input type="hidden" name="tab" value="subscription"><div class="card-body">
-    {% if not manual_allowed %}<div class="alert alert-info small py-2">{% t "On this installation the valid till date is managed by your supplier through the API." %}</div>{% endif %}
-    <div class="form-check form-switch mb-3">
-      {{ sf.sub_api_enabled }} <label class="form-check-label fw-semibold" for="{{ sf.sub_api_enabled.id_for_label }}">{{ sf.sub_api_enabled.label }}</label>
-      <div class="form-text">{{ sf.sub_api_enabled.help_text }}</div>
-    </div>
-    <div class="row g-3" data-mode="manual">
-      <div class="col-sm-6">{% with f=sf.sub_valid_until %}{% include "core/_field.html" %}{% endwith %}</div>
-      <div class="col-sm-6">{% with f=sf.sub_max_users %}{% include "core/_field.html" %}{% endwith %}</div>
-    </div>
-    <div class="row g-3" data-mode="api">
-      <div class="col-12">{% with f=sf.sub_api_url %}{% include "core/_field.html" %}{% endwith %}</div>
-      <div class="col-md-6">{% with f=sf.sub_api_token %}{% include "core/_field.html" %}{% endwith %}{% if app.sub_api_token %}<div class="small text-success"><i class="bi bi-check2"></i> {% t "A token is saved." %}</div>{% endif %}</div>
-      <div class="col-md-3 col-6">{% with f=sf.sub_api_field %}{% include "core/_field.html" %}{% endwith %}</div>
-      <div class="col-md-3 col-6">{% with f=sf.sub_api_interval_hours %}{% include "core/_field.html" %}{% endwith %}</div>
-      <div class="col-12"><details class="small"><summary class="text-muted">{% t "What the API must return" %}</summary>
-        <pre class="bg-light p-2 rounded mt-2 mb-1">GET &lt;API URL&gt;?install_id={{ app.install_id }}&amp;estate=…
-Authorization: Bearer &lt;token&gt;
+    <form method="post" class="card mb-3" novalidate>{% csrf_token %}<input type="hidden" name="tab" value="subscription"><div class="card-body">
+      <h6 class="mb-1"><i class="bi bi-patch-check"></i> {% t "Renew with a renewal code" %}</h6>
+      <div class="small text-muted mb-3">{% t "Paste the code you received and press Apply code." %}</div>
+      <div class="install-id mb-3">
+        <span class="small">{% t "Installation ID of this system" %}:</span>
+        <strong class="font-monospace" id="install-id">{{ sub.install_id }}</strong>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0" data-copy="#install-id"><i class="bi bi-clipboard"></i> {% t "Copy" %}</button>
+        <span class="small text-muted">{% t "Send this ID when you ask for a renewal code." %}</span>
+      </div>
+      {% if not codes_ready %}<div class="alert alert-warning small py-2"><i class="bi bi-exclamation-triangle"></i> {% t "Renewal codes are not set up on this system yet: RENEWAL_SECRET is missing in the .env file." %}</div>{% endif %}
+      <div class="row g-2 align-items-end">
+        <div class="col"><label class="form-label small" for="renew-code-field">{% t "Renewal code" %}</label>
+          <input id="renew-code-field" name="code" value="{{ renew_code }}" class="form-control font-monospace {% if renew_error %}is-invalid{% endif %}" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXX" autocomplete="off" spellcheck="false"></div>
+        <div class="col-auto"><button class="btn btn-primary" name="action" value="renew"><i class="bi bi-check2-circle"></i> {% t "Apply code" %}</button></div>
+      </div>
+      {% if renew_error %}<div class="text-danger small mt-2">{{ renew_error }}</div>{% endif %}
+    </div></form>
 
-{"valid_until": "2027-03-31", "max_users": 10, "plan": "Standard"}</pre>
-        {% t "Only the date is required; it can also be plain text such as 2027-03-31. A simple JSON file on any web server is enough." %}</details></div>
-    </div>
+    {% if is_master %}
+    <form method="post" class="card master-card mb-3" novalidate id="make-form">{% csrf_token %}<input type="hidden" name="tab" value="subscription"><div class="card-body">
+      <h6 class="mb-1"><i class="bi bi-key"></i> {% t "Make a renewal code" %} <span class="badge text-bg-light border fw-normal">{% t "master login only" %}</span></h6>
+      <div class="row g-3 mt-1">
+        <div class="col-md-6"><label class="form-label small" for="for-id">{% t "Client's Installation ID" %}</label>
+          <input id="for-id" name="install_id" value="{{ make_values.install_id }}" class="form-control font-monospace" placeholder="K7QMA-2XF4R" autocomplete="off" spellcheck="false">
+          <div class="form-text"><a href="#" id="use-this" data-id="{{ sub.install_id }}">{% t "Use this system's ID" %}</a></div></div>
+        <div class="col-md-6"><label class="form-label small" for="new-date">{% t "New expiry date" %}</label>
+          <input id="new-date" name="expires_on" type="date" value="{{ make_values.expires_on }}" min="2000-01-01" max="2179-12-31" class="form-control">
+          <div class="form-text" id="date-words" data-pick="{% t 'Pick the date from the calendar' %}"></div></div>
+      </div>
+      {% if make_error %}<div class="text-danger small mt-2">{{ make_error }}</div>{% endif %}
+      {% if made %}<div class="made-code mt-3">
+        <div class="small text-muted">{% t "For Installation ID {id}" id=made.install_id %}{% if made.this_system %} ({% t "this system" %}){% endif %} · {% t "sets the expiry date to {date}" date=made.expires_words %}</div>
+        <div class="code font-monospace my-1" id="made-code">{{ made.code }}</div>
+        <div class="d-flex flex-wrap gap-2 align-items-center"><button type="button" class="btn btn-sm btn-primary" data-copy="#made-code"><i class="bi bi-clipboard"></i> {% t "Copy code" %}</button>
+          <span class="small text-muted">{% t "The code works once, only on that system." %}</span></div>
+      </div>{% endif %}
+    </div><div class="card-footer bg-white"><button class="btn btn-primary" name="action" value="make_code"><i class="bi bi-magic"></i> {% t "Make code" %}</button></div></form>
+
+    <form method="post" class="card master-card mb-3" novalidate id="date-form">{% csrf_token %}<input type="hidden" name="tab" value="subscription"><div class="card-body">
+      <h6 class="mb-1"><i class="bi bi-calendar-check"></i> {% t "Set this system's date by hand" %} <span class="badge text-bg-light border fw-normal">{% t "master login only" %}</span></h6>
+      <div class="row g-3 mt-1">
+        <div class="col-md-6"><label class="form-label small" for="expires_on">{% t "Expiry date" %}</label>
+          <input id="expires_on" name="expires_on" type="date" value="{{ sub.expires_on|default:'' }}" min="2000-01-01" max="2179-12-31" class="form-control" {% if not sub.expires_on %}disabled{% endif %}>
+          <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="no-expiry" name="no_expiry" value="1" {% if not sub.expires_on %}checked{% endif %}>
+            <label class="form-check-label small" for="no-expiry">{% t "No expiry date (never locks)" %}</label></div></div>
+        <div class="col-md-6"><label class="form-label small" for="sub-note">{% t "Note (optional)" %}</label>
+          <input id="sub-note" name="note" maxlength="255" class="form-control" placeholder="{% t 'e.g. Paid for 2027, receipt 1042' %}"></div>
+      </div>
+    </div><div class="card-footer bg-white"><button class="btn btn-primary" name="action" value="set_date"><i class="bi bi-check2"></i> {% t "Save date" %}</button></div></form>
+    {% endif %}
   </div>
-  {% if manual_allowed %}<div class="card-footer bg-white d-flex flex-wrap gap-2">
-    <button class="btn btn-primary" name="action" value="save"><i class="bi bi-check2"></i> {% t "Save" %}</button>
-    <button class="btn btn-outline-primary" name="action" value="check" data-mode="api" formnovalidate><i class="bi bi-arrow-repeat"></i> {% t "Check now" %}</button>
-  </div>{% else %}<div class="card-footer bg-white"><button class="btn btn-outline-primary" name="action" value="check" formnovalidate><i class="bi bi-arrow-repeat"></i> {% t "Check now" %}</button></div>{% endif %}
-  </form>
 
-  {% if manual_allowed %}<form method="post" class="card" data-mode="manual">{% csrf_token %}<input type="hidden" name="tab" value="subscription"><div class="card-body">
-    <div class="small text-muted mb-2">{% t "Or paste a licence key from your supplier: it fills the valid till date and the number of users for you." %}</div>
-    {% with f=forms.licence.licence_key %}{% include "core/_field.html" %}{% endwith %}
-  </div><div class="card-footer bg-white"><button class="btn btn-outline-primary" name="action" value="licence"><i class="bi bi-key"></i> {% t "Save licence key" %}</button></div></form>{% endif %}
+  <div class="col-xl-5">
+  {% if is_master %}
+    <div class="card"><div class="card-header bg-white"><i class="bi bi-clock-history"></i> {% t "History" %} <span class="small text-muted">· {% t "every change of the expiry date" %}</span></div>
+      <div class="table-responsive"><table class="table table-sm mb-0 small">
+        <thead><tr><th>{% t "When" %}</th><th>{% t "How" %}</th><th>{% t "Date" %}</th><th>{% t "Details" %}</th></tr></thead>
+        <tbody>{% for h in history %}<tr>
+          <td class="text-nowrap">{{ h.changed_at|date:"d/m/Y H:i" }}</td>
+          <td class="text-nowrap">{{ h.get_source_display }}{% if h.username %}<div class="text-muted">{{ h.username }}</div>{% endif %}</td>
+          <td class="text-nowrap">{% if h.old_date %}{{ h.old_date|date:"d/m/Y" }} → {% endif %}<strong>{% if h.new_date %}{{ h.new_date|date:"d/m/Y" }}{% else %}{% t "No expiry" %}{% endif %}</strong></td>
+          <td class="text-muted text-break">{{ h.note }}{% if h.code %}{% if h.note %} · {% endif %}{% t "code" %} {{ h.code|slice:":5" }}…{{ h.code|slice:"-4:" }}{% endif %}</td>
+        </tr>{% empty %}<tr><td colspan="4" class="text-center text-muted py-3">{% t "No changes yet." %}</td></tr>{% endfor %}</tbody>
+      </table></div></div>
+  {% else %}
+    <div class="card"><div class="card-body small">
+      <h6><i class="bi bi-question-circle"></i> {% t "How to renew" %}</h6>
+      <ol class="ps-3 mb-0">
+        <li>{% t "Send the Installation ID above to {who}." who=support_contact %}</li>
+        <li>{% t "You get a renewal code with the new expiry date inside it." %}</li>
+        <li>{% t "Paste it in Renewal code and press Apply code. It works once, only on this system." %}</li>
+      </ol>
+    </div></div>
+  {% endif %}
   </div>
 </div>
-{% endwith %}
 
 {% elif tab == "security" %}
 <div class="row g-3">
@@ -146,10 +220,13 @@ Authorization: Bearer &lt;token&gt;
     <div class="small text-muted">{% t "Useful on shared phones and office computers." %}</div>
   </div><div class="card-footer bg-white"><button class="btn btn-primary"><i class="bi bi-check2"></i> {% t "Save" %}</button></div></form></div>
   <div class="col-lg-6"><div class="card h-100"><div class="card-body">
-    <h6>{% t "Backup" %}</h6>
+    {% if mobile_download %}<h6>{% t "Backup" %}</h6>
     <p class="small text-muted">{% t "Download all your records, settings, labels and users (not the demo data) as one file. Keep it somewhere safe, e.g. once a week." %}</p>
     <a class="btn btn-outline-primary" href="{% url 'core:backup' %}"><i class="bi bi-download"></i> {% t "Download backup" %}</a>
-    <hr>
+    <hr>{% elif is_master %}<h6>{% t "Backup" %}</h6>
+    <p class="small text-muted">{% t "Database backups (automatic monthly and yearly, Back up now and restore) are in Backup & restore." %}</p>
+    <a class="btn btn-outline-primary" href="?tab=backup"><i class="bi bi-archive"></i> {% t "Backup & restore" %}</a>
+    <hr>{% endif %}
     <h6>{% t "Users and permissions" %}</h6>
     <p class="small text-muted mb-2">{% t "Administrators: everything, including this page. Staff: can also change drop-down lists, job types, wages and labels. Other users: daily entries, reports and exports." %}</p>
     <a class="btn btn-outline-secondary" href="{% url 'admin:auth_user_changelist' %}"><i class="bi bi-people"></i> {% t "Manage users" %}</a>
@@ -205,6 +282,97 @@ Authorization: Bearer &lt;token&gt;
   </div></form></div>
 </div>
 
+{% elif tab == "modules" %}
+<div class="small text-muted mb-3" style="max-width:52rem">{% t "Turn parts of the app on or off. A module that is off disappears from the menu, the dashboard and every link for everybody else (administrators too), and its pages can't be opened. No data is deleted: switch it on again and everything is back. Only the master login sees this tab, and it still sees the modules that are off (marked Off)." %}</div>
+<div class="row g-3">
+  {% for group, mods in module_groups %}
+  <div class="col-md-6 col-xl-4"><div class="card h-100"><div class="card-body">
+    <h6 class="mb-2">{{ group }}</h6>
+    {% for m in mods %}
+    <form method="post" class="module-row {% if not m.enabled %}off{% endif %}">{% csrf_token %}
+      <input type="hidden" name="tab" value="modules"><input type="hidden" name="key" value="{{ m.key }}">
+      <label class="name small" for="mod-{{ m.key }}">{{ m.label }}</label>
+      <span class="d-flex align-items-center gap-2">
+        <span class="small {% if m.enabled %}text-success{% else %}text-muted{% endif %} fw-semibold">{% if m.enabled %}{% t "On" %}{% else %}{% t "Off" %}{% endif %}</span>
+        <span class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="mod-{{ m.key }}" name="enabled" value="1" {% if m.enabled %}checked{% endif %} onchange="this.form.requestSubmit()"></span>
+      </span>
+    </form>
+    {% endfor %}
+  </div></div></div>
+  {% endfor %}
+</div>
+
+{% elif tab == "backup" %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+  <div class="small text-muted" style="max-width:52rem">{% t "A backup of the whole database is saved automatically at the start of every month and every year. Only the master login sees this tab and can restore a backup. The demo data is never in a backup." %}</div>
+  <form method="post" data-busy-form>{% csrf_token %}<input type="hidden" name="tab" value="backup">
+    <button class="btn btn-primary" name="action" value="backup_now"><i class="bi bi-database-down"></i> {% t "Back up now" %}</button></form>
+</div>
+<div class="row g-3 mb-3">
+  <div class="col-lg-6"><form method="post" class="card h-100">{% csrf_token %}<input type="hidden" name="tab" value="backup"><div class="card-body">
+    <h6>{% t "Backup settings" %}</h6>
+    <label class="form-label small" for="bk-folder">{% t "Backup folder" %}</label>
+    <input id="bk-folder" name="folder" value="{{ bk.folder_setting }}" class="form-control font-monospace" placeholder="{% t 'Default folder' %}" spellcheck="false" autocomplete="off">
+    <div class="form-text">{% t "Backups are saved in:" %} <span class="bk-path">{{ bk.folder }}</span>{% if not bk.folder_setting %} ({% t "default" %}){% endif %}. {% t "Leave empty for the default folder; a folder outside the project (e.g. an external drive) is safer." %}</div>
+    <div class="form-check form-switch mt-3"><input class="form-check-input" type="checkbox" role="switch" id="bk-monthly" name="monthly" value="1" {% if bk.monthly %}checked{% endif %}>
+      <label class="form-check-label" for="bk-monthly"><span class="fw-semibold">{% t "Monthly backup" %}</span><div class="small text-muted">{% t "First backup of every month, kept in the monthly folder" %}</div></label></div>
+    <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="bk-yearly" name="yearly" value="1" {% if bk.yearly %}checked{% endif %}>
+      <label class="form-check-label" for="bk-yearly"><span class="fw-semibold">{% t "Yearly backup" %}</span><div class="small text-muted">{% t "First backup of every year, kept in the yearly folder" %}</div></label></div>
+  </div><div class="card-footer bg-white"><button class="btn btn-primary" name="action" value="backup_settings"><i class="bi bi-check2"></i> {% t "Save settings" %}</button></div></form></div>
+  <div class="col-lg-6"><div class="card h-100"><div class="card-body">
+    <h6>{% t "Status" %}</h6>
+    <div class="bk-kv">
+      <span>{% t "Database" %}</span><span>{{ bk.database }}{% if bk.server_version %} {{ bk.server_version }}{% endif %}</span>
+      <span>{% t "Saved as" %}</span><span>{{ bk.format }}</span>
+      <span>pg_dump</span><span>{% if bk.tools %}<span class="bk-path">{{ bk.tools.pg_dump }}</span> ({% t "version" %} {{ bk.tools.version }}){% else %}{% t "not found" %}{% endif %}</span>
+      <span>{% t "Last backup" %}</span><span>{% if bk.last_at %}{{ bk.last_at|date:"d/m/Y H:i" }}<div class="bk-path text-muted">{{ bk.last_file }}</div>{% else %}{% t "None yet" %}{% endif %}</span>
+      <span>{% t "Automatic" %}</span><span>{% if bk.auto %}{% if bk.due %}{% t "Due now:" %} {{ bk.due|join:", " }} ({% t "made within 15 minutes" %}){% else %}{% t "Up to date - checked every 15 minutes while the app runs" %}{% endif %}{% else %}{% t "Turned off (BACKUP_AUTO=false in .env)" %}{% endif %}</span>
+    </div>
+    {% if bk.format_note %}<div class="alert alert-warning small py-2 mt-3 mb-0">{{ bk.format_note }}</div>{% endif %}
+    {% if bk.last_error %}<div class="alert alert-warning small py-2 mt-3 mb-0"><strong>{% t "Last problem:" %}</strong> {{ bk.last_error }}</div>{% endif %}
+    <div class="alert alert-info small py-2 mt-3 mb-0">{% t "The app makes the monthly and yearly backups while it is running. If it is often closed at the start of a month, also run python manage.py run_backups from cron / launchd (see README)." %}</div>
+  </div></div></div>
+</div>
+<div class="card">
+  <div class="card-header bg-white d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <span><i class="bi bi-archive"></i> {% t "Backup files" %} <span class="small text-muted">({{ bk.files|length }})</span></span>
+    <div class="bk-filters d-flex flex-wrap gap-1" id="bk-filters">
+      <button type="button" class="btn btn-sm btn-primary" data-kind="">{% t "All" %}</button>
+      {% for key, label in bk.kinds %}<button type="button" class="btn btn-sm btn-outline-secondary" data-kind="{{ key }}">{{ label }}</button>{% endfor %}
+    </div>
+  </div>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0" id="bk-files">
+    <thead><tr><th>{% t "Type" %}</th><th>{% t "File" %}</th><th>{% t "Format" %}</th><th class="text-end">{% t "Size" %}</th><th>{% t "Saved on" %}</th><th></th></tr></thead>
+    <tbody>{% for f in bk.files %}<tr data-kind="{{ f.kind }}">
+      <td><span class="bk-kind {{ f.kind }}">{{ f.kind_label }}</span></td>
+      <td><span class="bk-path">{{ f.name }}</span></td>
+      <td>{{ f.format }}</td>
+      <td class="text-end text-nowrap">{{ f.size|filesizeformat }}</td>
+      <td class="text-nowrap">{{ f.modified|date:"d/m/Y H:i" }}</td>
+      <td class="text-end text-nowrap">
+        <a class="btn btn-sm btn-outline-secondary" href="{% url 'core:backup_download' %}?file={{ f.file|urlencode }}"><i class="bi bi-download"></i> {% t "Download" %}</a>
+        <button type="button" class="btn btn-sm btn-outline-danger" data-restore="{{ f.file }}" data-name="{{ f.name }}" data-when="{{ f.modified|date:'d/m/Y H:i' }}"><i class="bi bi-arrow-counterclockwise"></i> {% t "Restore" %}</button>
+      </td></tr>
+    {% empty %}<tr><td colspan="6" class="text-center text-muted py-4">{% t "No backups yet - press Back up now, or wait for the automatic backup." %}</td></tr>{% endfor %}
+    <tr class="d-none" id="bk-none"><td colspan="6" class="text-center text-muted py-4">{% t "No backups of this type." %}</td></tr></tbody>
+  </table></div>
+  <div class="card-footer bg-white small text-muted">{% t "Restoring replaces all records, users, labels and estate settings with the backup's data. A safety backup of the current data is saved first (Before a restore). The master login, the subscription, the theme and these backup settings are not changed by a restore." %}</div>
+</div>
+<div class="modal fade" id="restore-modal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form method="post" class="modal-content" id="restore-form">{% csrf_token %}
+  <input type="hidden" name="tab" value="backup"><input type="hidden" name="action" value="restore"><input type="hidden" name="file" id="restore-file">
+  <div class="modal-body p-4">
+    <div class="d-flex align-items-center gap-3 mb-3"><div class="renew-dot text-bg-danger"><i class="bi bi-arrow-counterclockwise"></i></div><h5 class="mb-0">{% t "Restore database" %}</h5></div>
+    <p class="mb-1"><span class="bk-path fw-semibold" id="restore-name"></span> <span class="text-muted small" id="restore-when"></span></p>
+    <p class="small">{% t "All current records, users, labels and estate settings will be replaced by the data in this backup. A safety backup of the current data is saved first." %}</p>
+    <p class="small text-muted">{% t "The master login, the subscription, the theme and the backup settings stay as they are." %}</p>
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="confirm" value="yes" id="restore-yes" required>
+      <label class="form-check-label small fw-semibold" for="restore-yes">{% t "Yes, replace the current data with this backup" %}</label></div>
+    <div class="d-none mt-3 small" id="restore-wait"><span class="spinner-border spinner-border-sm"></span> {% t "Restoring... please wait and don't close this page. This can take a minute." %}</div>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% t "Cancel" %}</button>
+    <button class="btn btn-danger" id="restore-go" disabled><i class="bi bi-arrow-counterclockwise"></i> {% t "Restore" %}</button></div>
+</form></div></div>
+
 {% elif tab == "activity" %}
 <div class="card mb-3"><div class="card-body py-2">
   <form method="get" class="row g-2 align-items-end"><input type="hidden" name="tab" value="activity">
@@ -240,22 +408,64 @@ Authorization: Bearer &lt;token&gt;
 {% if tab == "subscription" %}
 <script>
 (function () {
-  // API on: show the API fields and lock the date (the API fills it). API off: the administrator types the date.
-  const toggle = document.getElementById("id_sub_api_enabled");
-  if (!toggle) return;
-  const locked = toggle.disabled;
-  function show() {
-    const api = locked || toggle.checked;
-    document.querySelectorAll('[data-mode="api"]').forEach((el) => el.classList.toggle("d-none", !api));
-    document.querySelectorAll('[data-mode="manual"]').forEach((el) => {
-      // read-only (still sent with the form) rather than disabled; the server ignores them while the API is on
-      el.querySelectorAll("input, textarea").forEach((i) => { if (!locked) i.readOnly = api; });
-      el.querySelectorAll("button").forEach((i) => { if (!locked) i.disabled = api; });
-      el.classList.toggle("opacity-50", api);
-    });
+  const months = {{ month_names_json|safe }};
+  async function copy(text, btn) {
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) {
+      const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select();
+      try { document.execCommand("copy"); } catch (e2) { /* ignore */ } t.remove();
+    }
+    const old = btn.innerHTML; btn.innerHTML = '<i class="bi bi-check2"></i> {% filter escapejs %}{% t "Copied" %}{% endfilter %}';
+    setTimeout(() => { btn.innerHTML = old; }, 1500);
   }
-  toggle.addEventListener("change", show);
-  show();
+  document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => copy(document.querySelector(b.dataset.copy).textContent.trim(), b)));
+  const use = document.getElementById("use-this");
+  if (use) use.addEventListener("click", (e) => { e.preventDefault(); document.getElementById("for-id").value = use.dataset.id; });
+  // the calendar gives YYYY-MM-DD; the chosen date is also written out in words to avoid mix-ups
+  const box = document.getElementById("new-date"), words = document.getElementById("date-words");
+  if (box) {
+    const showWords = () => {
+      const m = box.value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      words.className = "form-text" + (m ? " text-success fw-semibold" : "");
+      words.textContent = m ? "= " + (+m[3]) + " " + months[+m[2] - 1] + " " + m[1] : words.dataset.pick;
+    };
+    box.addEventListener("input", showWords); box.addEventListener("change", showWords); showWords();
+  }
+  const none = document.getElementById("no-expiry"), date = document.getElementById("expires_on");
+  if (none) none.addEventListener("change", () => { date.disabled = none.checked; if (!none.checked) date.focus(); });
+})();
+</script>
+{% endif %}
+{% if tab == "backup" %}
+<script>
+(function () {
+  const rows = Array.from(document.querySelectorAll("#bk-files tbody tr[data-kind]"));
+  document.getElementById("bk-filters").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-kind]"); if (!b) return;
+    document.querySelectorAll("#bk-filters button").forEach((x) => {
+      x.classList.toggle("btn-primary", x === b); x.classList.toggle("btn-outline-secondary", x !== b);
+    });
+    let shown = 0;
+    rows.forEach((r) => { const on = !b.dataset.kind || r.dataset.kind === b.dataset.kind; r.classList.toggle("d-none", !on); shown += on; });
+    document.getElementById("bk-none").classList.toggle("d-none", shown > 0 || !rows.length);
+  });
+  const el = document.getElementById("restore-modal"), modal = new bootstrap.Modal(el);
+  const yes = document.getElementById("restore-yes"), go = document.getElementById("restore-go");
+  yes.addEventListener("change", () => { go.disabled = !yes.checked; });
+  document.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", () => {
+    document.getElementById("restore-file").value = b.dataset.restore;
+    document.getElementById("restore-name").textContent = b.dataset.name;
+    document.getElementById("restore-when").textContent = "(" + b.dataset.when + ")";
+    yes.checked = false; go.disabled = true;
+    modal.show();
+  }));
+  document.getElementById("restore-form").addEventListener("submit", () => {
+    document.getElementById("restore-wait").classList.remove("d-none");
+    setTimeout(() => { go.disabled = true; el.querySelectorAll("button").forEach((x) => { x.disabled = true; }); }, 0);
+  });
+  document.querySelectorAll("[data-busy-form]").forEach((f) => f.addEventListener("submit", () => {
+    const b = f.querySelector("button"); setTimeout(() => { b.disabled = true; b.insertAdjacentHTML("afterbegin", '<span class="spinner-border spinner-border-sm me-1"></span>'); }, 0);
+  }));
 })();
 </script>
 {% endif %}
@@ -267,31 +477,186 @@ Authorization: Bearer &lt;token&gt;
   const $ = (name) => form.querySelector(`[name="${name}"]`);
   const preview = (sel) => document.querySelector(`[data-preview="${sel}"]`);
   const fonts = JSON.parse(document.getElementById("font-stacks").textContent);
-  const start = { primary: $("primary_color").value, header: $("header_color").value, bg: $("background_color").value,
-                  preset: $("theme_preset").value, font: $("font").value, size: $("base_font_size").value };
+  const KEYS = ["primary_color", "header_color", "background_color"];
+  const root = document.documentElement, hint = document.getElementById("theme-hint");
+  const csrf = form.querySelector("[name=csrfmiddlewaretoken]").value;
+  const start = { preset: $("theme_preset").value, font: $("font").value, size: $("base_font_size").value };
+  KEYS.forEach((k) => { start[k] = $(k).value; });
+  let applied = null;
+
+  // ---- the swatches, the colour codes and the small preview
   function paint() {
-    const p = $("primary_color").value;
-    preview("bg").style.background = $("background_color").value;
-    preview("head").style.background = $("header_color").value;
-    preview("primary").style.background = p;
-    preview("outline").style.color = p; preview("outline").style.borderColor = p;
+    form.querySelectorAll(".swatch-btn").forEach((b) => { b.querySelector("span").style.background = document.getElementById(b.dataset.for).value; });
+    form.querySelectorAll("input.hex").forEach((h) => { if (document.activeElement !== h) { h.value = document.getElementById(h.dataset.for).value; h.classList.remove("bad"); } });
     preview("font").style.fontFamily = fonts[$("font").value] || "";
     preview("font").style.fontSize = ($("base_font_size").value || 15) + "px";
+  }
+  // ---- the whole page in the picked colours (the server works out the shades and text colours)
+  function clearPreview() {
+    if (applied) Object.keys(applied).forEach((k) => root.style.removeProperty(k));
+    applied = null;
+    hint.classList.remove("on"); hint.textContent = hint.dataset.idle;
+  }
+  let timer = null;
+  function previewSoon() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const body = new URLSearchParams();
+      KEYS.forEach((k) => body.append(k, $(k).value));
+      try {
+        const r = await fetch("{% url 'core:theme_preview' %}", { method: "POST", body, headers: { "X-CSRFToken": csrf }, credentials: "same-origin" });
+        if (!r.ok) return;
+        const data = await r.json();
+        if (applied) Object.keys(applied).forEach((k) => root.style.removeProperty(k));
+        applied = data.vars;
+        Object.entries(applied).forEach(([k, v]) => root.style.setProperty(k, v));
+        const changed = KEYS.some((k) => $(k).value.toLowerCase() !== start[k].toLowerCase());
+        hint.classList.toggle("on", changed);
+        hint.textContent = changed ? hint.dataset.on : hint.dataset.idle;
+      } catch (e) { /* the small preview still shows the change */ }
+    }, 120);
+  }
+  function colourChanged() {
+    $("theme_preset").value = ""; form.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active"));
+    paint(); previewSoon();
   }
   form.querySelectorAll(".preset-btn").forEach((btn) => btn.addEventListener("click", () => {
     $("primary_color").value = btn.dataset.primary; $("header_color").value = btn.dataset.header;
     $("background_color").value = btn.dataset.bg; $("theme_preset").value = btn.dataset.id;
     form.querySelectorAll(".preset-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    paint();
+    paint(); previewSoon();
   }));
-  ["primary_color", "header_color", "background_color"].forEach((n) => $(n).addEventListener("input", () => {
-    $("theme_preset").value = ""; form.querySelectorAll(".preset-btn").forEach((b) => b.classList.remove("active")); paint();
-  }));
+  KEYS.forEach((n) => $(n).addEventListener("input", colourChanged));
   ["font", "base_font_size"].forEach((n) => $(n).addEventListener("input", paint));
-  document.getElementById("theme-reset").addEventListener("click", () => {
-    $("primary_color").value = start.primary; $("header_color").value = start.header; $("background_color").value = start.bg;
-    $("theme_preset").value = start.preset; $("font").value = start.font; $("base_font_size").value = start.size; paint();
+  form.querySelectorAll("input.hex").forEach((hex) => {
+    const picker = document.getElementById(hex.dataset.for);
+    hex.addEventListener("input", () => {
+      let v = hex.value.trim().toLowerCase();
+      if (/^[0-9a-f]{6}$/.test(v)) v = "#" + v;
+      const ok = /^#[0-9a-f]{6}$/.test(v);
+      hex.classList.toggle("bad", !ok && v.length >= 6);
+      if (ok && picker.value !== v) { picker.value = v; colourChanged(); }
+    });
+    hex.addEventListener("blur", paint);
   });
+  document.getElementById("theme-reset").addEventListener("click", () => {
+    KEYS.forEach((k) => { $(k).value = start[k]; });
+    $("theme_preset").value = start.preset; $("font").value = start.font; $("base_font_size").value = start.size;
+    form.querySelectorAll(".preset-btn").forEach((b) => b.classList.toggle("active", b.dataset.id === start.preset));
+    closePicker(); clearPreview(); paint();
+  });
+
+  // ---- colour picker with every colour: shade square + rainbow strip + ready colours
+  const cp = document.getElementById("cp"), sv = document.getElementById("cp-sv"), hue = document.getElementById("cp-hue");
+  const cpHex = document.getElementById("cp-hex"), q = (id) => document.getElementById(id);
+  let target = null, hsv = { h: 0, s: 1, v: 1 };
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const toHex = (rgb) => "#" + rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
+  const fromHex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  function hsvToRgb(h, s, v) {
+    const f = (n) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+    return [f(5), f(3), f(1)].map((x) => x * 255);
+  }
+  function rgbToHsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+    let h = 0;
+    if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: (h * 60 + 360) % 360, s: max ? d / max : 0, v: max };
+  }
+  function hslHex(h, s, l) {
+    s /= 100; l /= 100;
+    const f = (n) => { const k = (n + h / 30) % 12; return (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255; };
+    return toHex([f(0), f(8), f(4)]);
+  }
+  // 18 colours round the colour wheel x 7 shades, plus greys from black to white
+  const palette = [];
+  [22, 32, 42, 52, 62, 74, 86].forEach((l) => { for (let i = 0; i < 18; i++) palette.push(hslHex(i * 20, l > 80 ? 70 : 78, l)); });
+  for (let i = 0; i < 18; i++) palette.push(toHex([0, 0, 0].map(() => Math.round(i * 255 / 17))));
+  q("cp-palette").innerHTML = palette.map((c) => `<button type="button" data-c="${c}" style="background:${c}" title="${c}" aria-label="${c}"></button>`).join("");
+  function show(fromTyping) {
+    const hex = toHex(hsvToRgb(hsv.h, hsv.s, hsv.v));
+    sv.style.backgroundColor = toHex(hsvToRgb(hsv.h, 1, 1));
+    q("cp-sv-dot").style.left = (hsv.s * 100) + "%";
+    q("cp-sv-dot").style.top = ((1 - hsv.v) * 100) + "%";
+    q("cp-hue-dot").style.left = (hsv.h / 360 * 100) + "%";
+    q("cp-hue-dot").style.background = toHex(hsvToRgb(hsv.h, 1, 1));
+    q("cp-now").style.background = hex;
+    const rgb = fromHex(hex);
+    q("cp-rgb").innerHTML = "R " + rgb[0] + " &middot; G " + rgb[1] + " &middot; B " + rgb[2];
+    if (!fromTyping) { cpHex.value = hex; cpHex.classList.remove("is-invalid"); }
+    q("cp-palette").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.c === hex));
+    return hex;
+  }
+  function apply(fromTyping) {
+    const hex = show(fromTyping);
+    if (target && target.value !== hex) { target.value = hex; target.dispatchEvent(new Event("input", { bubbles: true })); }
+  }
+  function openFor(btn) {
+    const input = document.getElementById(btn.dataset.for);
+    if (target === input && !cp.hidden) { closePicker(); return; }
+    target = input;
+    btn.closest(".colour-row").appendChild(cp);
+    form.querySelectorAll(".swatch-btn").forEach((b) => b.setAttribute("aria-expanded", String(b === btn)));
+    const rgb = fromHex(input.value || "#000000");
+    hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+    cp.hidden = false;
+    show(false);
+    cp.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    sv.focus({ preventScroll: true });
+  }
+  function closePicker() {
+    if (cp.hidden) return;
+    cp.hidden = true;
+    const btn = form.querySelector('.swatch-btn[aria-expanded="true"]');
+    form.querySelectorAll(".swatch-btn").forEach((b) => b.setAttribute("aria-expanded", "false"));
+    if (btn) btn.focus({ preventScroll: true });
+    target = null;
+  }
+  function drag(el, move) {
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); el.focus({ preventScroll: true }); el.setPointerCapture(e.pointerId); move(e);
+      const onMove = (ev) => move(ev);
+      const onUp = () => { el.removeEventListener("pointermove", onMove); el.removeEventListener("pointerup", onUp); el.removeEventListener("pointercancel", onUp); };
+      el.addEventListener("pointermove", onMove); el.addEventListener("pointerup", onUp); el.addEventListener("pointercancel", onUp);
+    });
+  }
+  drag(sv, (e) => {
+    const r = sv.getBoundingClientRect();
+    hsv.s = clamp((e.clientX - r.left) / r.width, 0, 1); hsv.v = 1 - clamp((e.clientY - r.top) / r.height, 0, 1); apply();
+  });
+  drag(hue, (e) => { const r = hue.getBoundingClientRect(); hsv.h = clamp((e.clientX - r.left) / r.width, 0, 0.9999) * 360; apply(); });
+  sv.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 0.1 : 0.02, k = { ArrowLeft: ["s", -step], ArrowRight: ["s", step], ArrowUp: ["v", step], ArrowDown: ["v", -step] }[e.key];
+    if (!k) return; e.preventDefault(); hsv[k[0]] = clamp(hsv[k[0]] + k[1], 0, 1); apply();
+  });
+  hue.addEventListener("keydown", (e) => {
+    const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+    if (!d) return; e.preventDefault(); hsv.h = (hsv.h + d * (e.shiftKey ? 15 : 3) + 360) % 360; apply();
+  });
+  q("cp-palette").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-c]"); if (!b) return;
+    const rgb = fromHex(b.dataset.c); hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]); apply();
+  });
+  cpHex.addEventListener("input", () => {
+    let v = cpHex.value.trim().toLowerCase();
+    if (/^[0-9a-f]{6}$/.test(v)) v = "#" + v;
+    const ok = /^#[0-9a-f]{6}$/.test(v);
+    cpHex.classList.toggle("is-invalid", !ok && v.length >= 6);
+    if (ok) { const rgb = fromHex(v); hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]); apply(true); }
+  });
+  q("cp-system").addEventListener("click", () => {
+    const input = target; if (!input) return;
+    try { if (input.showPicker) input.showPicker(); else input.click(); } catch (e) { input.click(); }
+  });
+  q("cp-done").addEventListener("click", closePicker);
+  form.querySelectorAll(".swatch-btn").forEach((b) => b.addEventListener("click", () => openFor(b)));
+  document.addEventListener("pointerdown", (e) => { if (!cp.hidden && !cp.contains(e.target) && !e.target.closest(".swatch-btn")) closePicker(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePicker(); });
+  // the computer's own picker changes the colour too: keep the open picker in step
+  form.querySelectorAll("input.sys-picker").forEach((i) => i.addEventListener("input", () => {
+    if (target === i && !cp.hidden) { const rgb = fromHex(i.value); hsv = rgbToHsv(rgb[0], rgb[1], rgb[2]); show(false); }
+  }));
   paint();
 })();
 </script>

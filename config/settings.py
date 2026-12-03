@@ -6,6 +6,7 @@ All secrets / environment-specific values are read from environment variables
 """
 
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -67,7 +68,9 @@ MIDDLEWARE = [
     "core.middleware.PMSMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "core.middleware.AccessMiddleware",
+    "core.middleware.ModuleGateMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "core.middleware.ScheduledBackupMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -174,22 +177,17 @@ BATCH_NO_PREFIX = env("BATCH_NO_PREFIX", "PB")
 # ESTATE_NAME ... BATCH_NO_PREFIX above are only the starting values of App Settings (copied once by
 # the migration); after that the administrator changes them in App Settings.
 
-# Subscription (see core/licence.py)
-LICENCE_TRIAL_DAYS = 30
-LICENCE_WARN_DAYS = 7  # banner this many days before the end
-LICENCE_GRACE_DAYS = 7  # full access this many days after the end, then read-only
-LICENCE_SUPPORT_CONTACT = env("LICENCE_SUPPORT_CONTACT", "Mentors Soft Tech")
-# False: the administrator cannot type the valid till date or switch the API off (vendor-controlled installs)
-SUBSCRIPTION_MANUAL_ALLOWED = env_bool("SUBSCRIPTION_MANUAL_ALLOWED", True)
-SUBSCRIPTION_API_URL = env("SUBSCRIPTION_API_URL", "")  # used when App Settings has no URL (or when locked)
-SUBSCRIPTION_API_TOKEN = env("SUBSCRIPTION_API_TOKEN", "")
-SUBSCRIPTION_API_TIMEOUT = 8  # seconds
-PWA_VERSION = "31"  # raise to make installed apps fetch new styles / scripts
+# Subscription (see core/subscription.py): after the expiry date there are this many days of daily
+# warnings, then the app is locked (view / reports / print only) until it is renewed with a renewal code.
+SUBSCRIPTION_GRACE_DAYS = int(env("SUBSCRIPTION_GRACE_DAYS", "15"))
+# Secret for renewal codes (core/renewal_codes.py). Must be the SAME on the system that makes the codes
+# and on every client's system. SUBSCRIPTION_EXPIRES (YYYY-MM-DD) is read once, by the first migrate.
+RENEWAL_SECRET = env("RENEWAL_SECRET", "")
+# who to contact for a renewal (shown to the estate's administrators)
+SUPPORT_CONTACT = env("SUPPORT_CONTACT", env("LICENCE_SUPPORT_CONTACT", "Mentors Soft Tech"))
+PWA_VERSION = "32"  # raise to make installed apps fetch new styles / scripts
 # "Add new" pop-ups show the app's own forms in a frame; other sites still can't frame the app
 X_FRAME_OPTIONS = "SAMEORIGIN"
-SUBSCRIPTION_API_SYNC = False  # True: check in the request itself instead of a background thread (tests)
-
-AUTHENTICATION_BACKENDS = ["core.auth.PlanUserLimitBackend"]
 
 # ---------------------------------------------------------------------------
 # Phone app (mobile/ - Android / iPhone): the whole app runs on the phone, offline, on its own SQLite
@@ -227,6 +225,16 @@ if MOBILE_APP:
     }
 else:
     SECURE_COOKIES_DEFAULT = True
+
+# ---------------------------------------------------------------------------
+# Database backups (core/backups.py, App Settings > Backup & restore - master login only)
+# ---------------------------------------------------------------------------
+# Monthly and yearly backups go to this folder (the master login can choose another one in the app)
+BACKUP_DIR = env("BACKUP_DIR", "") or str(BASE_DIR / "backups")
+# Folder with pg_dump / pg_restore when they are not found by themselves (e.g. /opt/homebrew/bin)
+PG_BIN_DIR = env("PG_BIN_DIR", "")
+# Make the monthly / yearly backup automatically while the app is running (not in tests / the phone app)
+BACKUP_AUTO = env_bool("BACKUP_AUTO", True) and "test" not in sys.argv[1:2] and not MOBILE_APP
 
 if not DEBUG:
     SESSION_COOKIE_SECURE = env_bool("SECURE_COOKIES", SECURE_COOKIES_DEFAULT)

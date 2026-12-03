@@ -160,7 +160,7 @@ MODULES = [
         help_text="Day labourers who are not registered, entered only as a count (e.g. 10 cardamom pickers "
         "today) with their wage and morning / evening overtime. Generate Payroll pays them per gang leader. "
         "Registered employees are not counted here: mark their attendance instead.",
-        duplicate_fields=('date', 'job_type', 'gang_leader', 'block'),
+        duplicate_fields=("date", "job_type", "gang_leader", "block"),
     ),
     ModuleConfig(
         slug="wage-rates",
@@ -336,7 +336,7 @@ MODULES = [
         "picking job on the same date are fetched from Work Details - Individual and the Daily Labour Count, "
         "and the harvest per hour and per person is worked out in hours: 10 people x 8 h + 6 OT hours = 86 h; "
         "200 kg / 86 h = 2.33 kg an hour, 18.60 kg for one person's full day.",
-        duplicate_fields=('date', 'product', 'block', 'quantity'),
+        duplicate_fields=("date", "product", "block", "quantity"),
     ),
     ModuleConfig(
         slug="processing",
@@ -370,7 +370,7 @@ MODULES = [
         },
         help_text="Raw produce in, processed output out (e.g. green to dry cardamom). "
         "Ratio, recovery % and the batch's total processing cost (input kg x cost per kg) are calculated.",
-        duplicate_fields=('date', 'product', 'block', 'input_quantity', 'output_quantity'),
+        duplicate_fields=("date", "product", "block", "input_quantity", "output_quantity"),
     ),
     ModuleConfig(
         slug="sales",
@@ -400,7 +400,7 @@ MODULES = [
         help_text="Produce sold: quantity, rate and buyer / auction centre. Enter the money as it comes in - "
         "all at once or in parts (e.g. 30 % first, 20 % later, the rest next day): each payment is kept with "
         "its received date, and the balance still to receive is shown.",
-        duplicate_fields=('date', 'product', 'quantity', 'rate', 'buyer'),
+        duplicate_fields=("date", "product", "quantity", "rate", "buyer"),
     ),
     ModuleConfig(
         slug="sale-receipts",
@@ -427,7 +427,7 @@ MODULES = [
         filter_fields=["category", "block"],
         sum_fields=["amount"],
         help_text="Every non-wage spend: fuel, electricity, equipment, transport, purchases...",
-        duplicate_fields=('date', 'category', 'amount', 'vendor'),
+        duplicate_fields=("date", "category", "amount", "vendor"),
     ),
     ModuleConfig(
         slug="gang-leaders",

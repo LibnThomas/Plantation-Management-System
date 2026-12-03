@@ -140,39 +140,20 @@ class AppSettings(models.Model):
     session_timeout_minutes = models.PositiveIntegerField(
         "Log out after inactivity (minutes)", default=0, help_text="0 = stay logged in"
     )
-    # subscription (filled by the system / the licence key, not typed by the customer)
+    # subscription: the expiry date is set by a renewal code or by the master login (core/subscription.py)
     install_id = models.CharField("Installation ID", max_length=20, blank=True, editable=False)
-    first_run_date = models.DateField("First used on", null=True, blank=True, editable=False)
-    last_seen_date = models.DateField(null=True, blank=True, editable=False)
-    licence_key = models.TextField("Licence key", blank=True, editable=False)
-    # the date access is paid until: typed by the administrator, or fetched from the API when it is on
     sub_valid_until = models.DateField(
-        "Valid till", null=True, blank=True, help_text="Leave blank to use the free trial"
+        "Expiry date", null=True, blank=True, editable=False, help_text="Empty = no expiry"
     )
-    sub_max_users = models.PositiveIntegerField("Users allowed", default=0, help_text="0 = no limit")
-    sub_plan = models.CharField("Plan", max_length=60, blank=True)
-    sub_api_enabled = models.BooleanField(
-        "Update the valid till date from the API",
-        default=False,
-        help_text="On: the date comes from the API URL when the app starts and every few hours. "
-        "Off: the administrator types it here.",
+    # database backups (core/backups.py): only the master login sees and changes these
+    backup_dir = models.CharField(
+        "Backup folder", max_length=500, blank=True, help_text="Empty = the default folder (BACKUP_DIR in .env)"
     )
-    sub_api_url = models.URLField(
-        "API URL", max_length=300, blank=True, help_text="Called with ?install_id=… ; must return the valid till date"
-    )
-    sub_api_token = models.CharField("API token (optional)", max_length=200, blank=True)
-    sub_api_field = models.CharField(
-        "Date field in the answer",
-        max_length=60,
-        default="valid_until",
-        help_text="Name of the JSON field with the date, e.g. valid_until or data.valid_until",
-    )
-    sub_api_interval_hours = models.PositiveSmallIntegerField(
-        "Check again every (hours)", default=12, validators=[MinValueValidator(1), MaxValueValidator(168)]
-    )
-    sub_api_checked_at = models.DateTimeField("Last API check", null=True, blank=True, editable=False)
-    sub_api_ok_at = models.DateTimeField("Last successful API check", null=True, blank=True, editable=False)
-    sub_api_message = models.CharField("Last API result", max_length=300, blank=True, editable=False)
+    monthly_backups = models.BooleanField("Monthly backup", default=True)
+    yearly_backups = models.BooleanField("Yearly backup", default=True)
+    last_backup_at = models.DateTimeField(null=True, blank=True, editable=False)
+    last_backup_file = models.CharField(max_length=500, blank=True, editable=False)
+    last_backup_error = models.TextField(blank=True, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -209,3 +190,57 @@ class ActivityLog(models.Model):
 
     def __str__(self):
         return f"{self.at:%d/%m/%y %H:%M} {self.user} {self.action} {self.summary}"
+
+
+class MasterAccount(models.Model):
+    """The master login (the supplier's own login). Made by `migrate` (core/master.py), hidden from the
+    estate's administrators, never locked by the subscription. It sets the expiry date, makes renewal
+    codes and makes / restores database backups."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="master_account")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Master login"
+
+    def __str__(self):
+        return f"Master login: {self.user.username}"
+
+
+class SubscriptionLog(models.Model):
+    """Every change of the expiry date: who, how and when."""
+
+    SOURCES = [
+        ("install", "Install (.env)"),
+        ("code", "Renewal code"),
+        ("master", "Master login"),
+    ]
+
+    changed_at = models.DateTimeField(auto_now_add=True)
+    username = models.CharField(max_length=150, blank=True)
+    source = models.CharField(max_length=10, choices=SOURCES)
+    old_date = models.DateField(null=True, blank=True)
+    new_date = models.DateField(null=True, blank=True)
+    code = models.CharField(max_length=40, blank=True, db_index=True)  # a renewal code works only once
+    note = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["-changed_at", "-id"]
+
+    def __str__(self):
+        return f"{self.changed_at:%Y-%m-%d} {self.source}: {self.old_date} -> {self.new_date}"
+
+
+class ModuleSetting(models.Model):
+    """On / off switch of one module (core/modules.py). Only the master login changes it. A module without
+    a row here is on."""
+
+    key = models.CharField(max_length=40, primary_key=True)
+    enabled = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["key"]
+
+    def __str__(self):
+        return f"{self.key}: {'on' if self.enabled else 'off'}"

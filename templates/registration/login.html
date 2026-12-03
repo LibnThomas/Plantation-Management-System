@@ -9,7 +9,7 @@
         <h5 class="mt-2 mb-0">{% t "Plantation Management System" %}</h5>
         <div class="text-muted small">{{ ESTATE_NAME }}</div>
       </div>
-      {% if form.errors %}<div class="alert alert-danger py-2 small">{% for e in form.non_field_errors.as_data %}{% if e.code == "plan_limit" %}{{ e.message }}{% else %}{% t "Invalid username or password." %}{% endif %}{% empty %}{% t "Invalid username or password." %}{% endfor %}</div>{% endif %}
+      {% if form.errors %}<div class="alert alert-danger py-2 small">{% t "Invalid username or password." %}</div>{% endif %}
       {% if MOBILE_FIRST_LOGIN %}{% with first=MOBILE_FIRST_LOGIN %}<div class="alert alert-info py-2 small"><i class="bi bi-info-circle"></i> {% t "First time on this phone - username: {user}, password: {password}. Change the password after logging in (user menu > Change password)." user=first.user password=first.password %}</div>{% endwith %}{% endif %}
       <form method="post">{% csrf_token %}
         <div class="mb-3"><label class="form-label small" for="u">{% t "Username" %}</label>

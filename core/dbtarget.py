@@ -3,8 +3,9 @@ App Settings > Database: look at another PostgreSQL database and get it ready be
 
 - inspect(): can we connect, does it already hold the app's tables, how many entries / users it has
 - prepare(): create / update the app's tables (migrate); a new, empty database also gets this estate's
-  settings (name, theme, subscription) and labels, and the administrator who switches is copied in, so
-  somebody can always log in after the switch. Business data is never copied or changed.
+  settings (name, theme, subscription) and labels, the master login is copied in, and so is the
+  administrator who switches (when it has no administrator yet), so somebody can always log in after
+  the switch. Business data is never copied or changed.
 """
 
 from contextlib import contextmanager
@@ -73,7 +74,10 @@ def _target(cfg):
 
 def prepare(cfg, admin):
     """Make the database ready for the app. Returns a list of what was done (for the message)."""
+    from . import master
     from .models import AppSettings, Label
+
+    request_user_is_master = master.is_master(admin)
 
     before = inspect(cfg)
     if not before["ok"]:
@@ -92,7 +96,10 @@ def prepare(cfg, admin):
                     for obj in serializers.deserialize("json", serializers.serialize("json", rows)):
                         obj.save(using=alias)
             done.append("settings")
-        if not User.objects.using(alias).filter(is_superuser=True, is_active=True).exists():
+        if master.copy_master(alias):
+            done.append("master")
+        admins = User.objects.using(alias).filter(is_superuser=True, is_active=True, master_account__isnull=True)
+        if not request_user_is_master and not admins.exists():
             # nobody could manage it: the administrator switching comes along, same user name and password
             fields = ("username", "password", "email", "first_name", "last_name")
             User.objects.using(alias).filter(username=admin.username).delete()

@@ -5,12 +5,11 @@ from django.contrib.staticfiles import views as static_views
 from django.urls import include, path, re_path
 
 from core import pwa
-from core.auth import PlanAuthenticationForm
 from reports import views as report_views
 
 urlpatterns = [
     path("", report_views.dashboard, name="dashboard"),
-    path("login/", auth_views.LoginView.as_view(authentication_form=PlanAuthenticationForm), name="login"),
+    path("login/", auth_views.LoginView.as_view(), name="login"),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("password/", auth_views.PasswordChangeView.as_view(success_url="/"), name="password_change"),
     path("admin/", admin.site.urls),

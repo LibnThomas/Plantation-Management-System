@@ -5,10 +5,14 @@ from django.db import migrations, models
 
 
 def licence_key_to_date(apps, schema_editor):
-    """A licence key entered before this version becomes the valid till date."""
+    """A licence key entered before this version becomes the valid till date. (Licence keys were later
+    replaced by renewal codes: without the old licence module there is nothing to read.)"""
     import datetime as dt
 
-    from core import licence
+    try:
+        from core import licence
+    except ImportError:
+        return
 
     AppSettings = apps.get_model("core", "AppSettings")
     for app in AppSettings.objects.using(schema_editor.connection.alias).exclude(licence_key=""):
