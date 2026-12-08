@@ -494,3 +494,21 @@ html.app-kb body { padding-bottom: var(--kb, 0px); }
 .module-row.off .name { color: #8a978f; text-decoration: line-through; }
 .module-row .form-switch { padding-left: 2.5em; margin: 0; }
 .module-row .form-switch .form-check-input { width: 2.4em; height: 1.3em; cursor: pointer; }
+
+/* ---- Daily Labour Count: workers paid a different wage, and the detailed calculation on the right */
+.pay-lines { border: 1px dashed #cfd9d3; border-radius: .75rem; padding: .75rem .9rem; background: #fbfcfb; }
+.pay-row .pay-hint { min-height: 1.2em; }
+.calc-sub { font-size: .76rem; line-height: 1.3; }
+.calc-lines .calc-line + .calc-line { margin-top: .4rem; padding-top: .4rem; border-top: 1px dashed #e3e8e5; }
+.hour-hint { color: var(--pms-ink); }
+
+/* ---- Edit: Salary payment made by Generate Payroll: how it was calculated (instead of one daily rate) */
+.calc-breakdown { border: 1px solid #dee2e6; border-radius: .375rem; background: #f8f9fa; padding: .35rem .65rem; font-size: .88rem; }
+.calc-breakdown .cb-line { padding: .3rem 0; }
+.calc-breakdown .cb-line + .cb-line { border-top: 1px dashed #dfe5e1; }
+.calc-breakdown .cb-total { border-top: 1px solid #cfd9d3; margin-top: .2rem; padding-top: .35rem; }
+
+/* ---- Processing batch: the harvest that is not processed yet */
+.harvest-pick { border: 1px dashed #cfd9d3; border-radius: .75rem; padding: .75rem .9rem; background: #fbfcfb; }
+.hp-table tr.hp-balance td { background: #fff8e1; }
+.hp-table thead th { font-size: .78rem; color: #6c757d; font-weight: 600; }

@@ -158,7 +158,8 @@ MODULES = [
         ],
         job_defaults={"wage_per_worker": "wage", "ot_rate_per_hour": "ot"},
         help_text="Day labourers who are not registered, entered only as a count (e.g. 10 cardamom pickers "
-        "today) with their wage and morning / evening overtime. Generate Payroll pays them per gang leader. "
+        "today) with their wage and morning / evening overtime. Workers paid a different wage that day (e.g. "
+        "left an hour early) go on a wage line. Generate Payroll pays them per gang leader. "
         "Registered employees are not counted here: mark their attendance instead.",
         duplicate_fields=("date", "job_type", "gang_leader", "block"),
     ),
@@ -176,6 +177,7 @@ MODULES = [
             "employment_type",
             "rate",
             "ot_rate_per_hour",
+            "working_hours",
             "effective_from",
             "effective_to",
             "remarks",

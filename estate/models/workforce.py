@@ -194,11 +194,31 @@ class GroupWorkEntry(AutoRates, RefreshHarvests, TimeStampedModel):
         leader = f" ({self.gang_leader})" if self.gang_leader_id else ""
         return f"{self.date:%d/%m/%y} - {self.job_type} - {self.workers_count}{leader}"
 
+    def wage_pieces(self, lines=None):
+        """[(workers, wage, is_rest)]: the wage lines (workers paid a different wage, e.g. 17 who left an hour
+        early get 860), then the rest of the workers at the wage per worker."""
+        if lines is None:
+            lines = list(self.pay_lines.all()) if self.pk else []
+        pieces = [(x.workers, x.wage or 0, False) for x in lines if x.workers]
+        rest = (self.workers_count or 0) - sum((p[0] for p in pieces), Decimal(0))
+        if rest > 0 or not pieces:
+            pieces.append((max(rest, Decimal(0)), self.wage_per_worker or 0, True))
+        return pieces
+
+    def wages_total(self, lines=None):
+        return sum((q2(w * r) for w, r, _rest in self.wage_pieces(lines)), Decimal(0))
+
+    def update_wages(self):
+        """After the wage lines changed: total wages and total cost again."""
+        self.total_wages = self.wages_total()
+        self.total_cost = q2(self.total_wages + (self.ot_amount or 0))
+        type(self).objects.filter(pk=self.pk).update(total_wages=self.total_wages, total_cost=self.total_cost)
+
     def save(self, *args, **kwargs):
         if self.male_workers or self.female_workers:
             self.workers_count = (self.male_workers or 0) + (self.female_workers or 0)
         self.apply_rates()
-        self.total_wages = q2(self.workers_count * (self.wage_per_worker or 0))
+        self.total_wages = self.wages_total()
         self.ot_total_hours = q2(
             (self.ot_morning_workers or 0) * (self.ot_morning_hours or 0)
             + (self.ot_evening_workers or 0) * (self.ot_evening_hours or 0)
@@ -206,6 +226,23 @@ class GroupWorkEntry(AutoRates, RefreshHarvests, TimeStampedModel):
         self.ot_amount = q2(self.ot_total_hours * (self.ot_rate_per_hour or 0))
         self.total_cost = q2(self.total_wages + self.ot_amount)
         super().save(*args, **kwargs)
+
+
+class GroupWorkPayLine(models.Model):
+    """Daily Labour Count: some of the workers paid a different wage that day, e.g. 17 of 24 left an hour
+    early and get 860 instead of 940. Workers not on a line get the entry's wage per worker."""
+
+    entry = models.ForeignKey(GroupWorkEntry, on_delete=models.CASCADE, related_name="pay_lines")
+    workers = count_field("Workers")
+    wage = money_field("Wage per worker")
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = "Wage line"
+        verbose_name_plural = "Wage lines"
+
+    def __str__(self):
+        return f"{self.workers} x {self.wage}"
 
 
 PAY_STATES = [

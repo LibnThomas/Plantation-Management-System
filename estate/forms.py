@@ -115,11 +115,20 @@ class StyledModelForm(forms.ModelForm):
         style_fields(self.fields)
 
 
+class TimeInput(forms.TimeInput):
+    """The browser's own time picker (07:00 AM / 05:30 PM)."""
+
+    input_type = "time"
+
+    def __init__(self, attrs=None):
+        super().__init__(attrs={"step": 300, **(attrs or {})}, format="%H:%M")
+
+
 def build_form_class(cfg):
-    date_fields = [f.name for f in cfg.model._meta.fields if f.get_internal_type() == "DateField" and f.editable]
-    return modelform_factory(
-        cfg.model, form=StyledModelForm, exclude=["created_by"], widgets={name: DateInput() for name in date_fields}
-    )
+    fields = [f for f in cfg.model._meta.fields if f.editable]
+    widgets = {f.name: DateInput() for f in fields if f.get_internal_type() == "DateField"}
+    widgets.update({f.name: TimeInput() for f in fields if f.get_internal_type() == "TimeField"})
+    return modelform_factory(cfg.model, form=StyledModelForm, exclude=["created_by"], widgets=widgets)
 
 
 class DateRangeForm(forms.Form):
@@ -352,6 +361,53 @@ def build_chemical_formset():
         formset=ChemicalLineFormSet,
         form=ChemicalLineForm,
         fields=ChemicalLineForm.Meta.fields,
+        extra=0,
+        can_delete=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Daily Labour Count: workers paid a different wage that day (wage lines)
+# ---------------------------------------------------------------------------
+class PayLineForm(StyledModelForm):
+    class Meta:
+        model = m.GroupWorkPayLine
+        fields = ["workers", "wage"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in ("workers", "wage"):
+            self.fields[name].widget.attrs.update(min=0, placeholder="0")
+        style_fields(self.fields, small=True)
+
+
+class PayLineFormSet(BaseInlineFormSet):
+    total_workers = None  # set by the page from the entry's workers (male + female, or the total)
+
+    def clean(self):
+        super().clean()
+        used = 0
+        for f in self.forms:
+            d = getattr(f, "cleaned_data", None) or {}
+            if d and not d.get("DELETE"):
+                used += d.get("workers") or 0
+        if self.total_workers is not None and used > self.total_workers:
+            raise forms.ValidationError(
+                ui(
+                    "The wage lines have {used} workers but the entry has only {total}. Fix the numbers.",
+                    used=f"{used.normalize():f}" if hasattr(used, "normalize") else used,
+                    total=f"{self.total_workers.normalize():f}",
+                )
+            )
+
+
+def build_pay_line_formset():
+    return inlineformset_factory(
+        m.GroupWorkEntry,
+        m.GroupWorkPayLine,
+        form=PayLineForm,
+        formset=PayLineFormSet,
+        fields=PayLineForm.Meta.fields,
         extra=0,
         can_delete=True,
     )

@@ -32,6 +32,8 @@ EXTRA = {
     "salary-payments": ["/m/payroll/"],
     "salary-paid": ["/m/payroll/payment/"],
     "field-operations": ["/m/chemical-use/", "/admin/estate/fieldoperationinput/"],
+    "group-work": ["/admin/estate/groupworkpayline/"],
+    "processing": ["/admin/estate/processinginput/"],
 }
 
 

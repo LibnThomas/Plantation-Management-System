@@ -1,0 +1,10 @@
+{% load core_tags %}<div class="row g-2 align-items-end pay-row mb-2"{% if f.DELETE.value %} hidden{% endif %}>
+  {% for hf in f.hidden_fields %}{{ hf }}{% endfor %}
+  <div class="col-5 col-md-3"><label class="form-label small mb-0" for="{{ f.workers.id_for_label }}">{{ f.workers.label }}</label>{{ f.workers }}</div>
+  <div class="col-5 col-md-3"><label class="form-label small mb-0" for="{{ f.wage.id_for_label }}">{{ f.wage.label }}</label>{{ f.wage }}</div>
+  <div class="col-2 col-md-1 text-end"><span class="d-none">{{ f.DELETE }}</span>
+    <button type="button" class="btn btn-sm btn-outline-danger" data-pay-remove title="{% t 'Remove' %}" aria-label="{% t 'Remove' %}"><i class="bi bi-trash"></i></button></div>
+  <div class="col-12 col-md-5 small text-muted pay-hint align-self-center" data-pay-hint></div>
+  {% for e in f.workers.errors %}<div class="col-12 small text-danger">{{ e }}</div>{% endfor %}
+  {% for e in f.wage.errors %}<div class="col-12 small text-danger">{{ e }}</div>{% endfor %}
+</div>

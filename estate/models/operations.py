@@ -447,6 +447,86 @@ class ProcessingBatch(TimeStampedModel):
             self.batch_no = f"{appsettings.current().batch_no_prefix}{self.date:%y%m}-{self.pk:04d}"
             type(self).objects.filter(pk=self.pk).update(batch_no=self.batch_no)
 
+    def allocate(self, harvest_ids):
+        """The harvest ticked on the form goes into this batch, oldest first, up to the input quantity. Typed
+        less than ticked (e.g. 250 of 340 kg)? The rest stays unprocessed and is offered again next time."""
+        self.inputs.all().delete()
+        left = Decimal(self.input_quantity or 0)
+        harvests = Harvest.objects.filter(pk__in=harvest_ids, product_id=self.product_id).order_by("date", "id")
+        used = processed_quantities([h.pk for h in harvests], exclude_batch=self.pk)
+        for h in harvests:
+            if left <= 0:
+                break
+            take = min(max(Decimal(h.quantity or 0) - used.get(h.pk, ZERO), ZERO), left)
+            if take > 0:
+                ProcessingInput.objects.create(batch=self, harvest=h, quantity=take)
+                left -= take
+
+
+class ProcessingInput(models.Model):
+    """Which harvest went into a processing batch, and how much of it (320 kg harvested, 250 kg processed:
+    70 kg is still waiting and is offered on the next batch as a balance)."""
+
+    batch = models.ForeignKey(ProcessingBatch, on_delete=models.CASCADE, related_name="inputs")
+    harvest = models.ForeignKey(Harvest, on_delete=models.CASCADE, related_name="processed")
+    quantity = qty_field("Quantity processed")
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = "Harvest processed"
+        verbose_name_plural = "Harvest processed"
+
+    def __str__(self):
+        return f"{self.harvest} -> {self.batch.batch_no or self.batch_id}: {self.quantity}"
+
+
+def processed_quantities(harvest_ids, exclude_batch=None):
+    """{harvest id: quantity already processed} (other batches only when exclude_batch is given)."""
+    qs = ProcessingInput.objects.filter(harvest_id__in=harvest_ids)
+    if exclude_batch:
+        qs = qs.exclude(batch_id=exclude_batch)
+    return {r["harvest_id"]: r["q"] for r in qs.values("harvest_id").annotate(q=models.Sum("quantity"))}
+
+
+def unprocessed_harvest(product, upto, block_id=None, batch=None):
+    """Harvest of a product up to a date that is not processed yet (all of it, or the balance left by an
+    earlier batch). For an existing batch its own harvest is included and marked as ticked."""
+    qs = Harvest.objects.filter(product=product, date__lte=upto).select_related("block").order_by("date", "id")
+    if product.processed_until:
+        qs = qs.filter(date__gt=product.processed_until)
+    if block_id:
+        qs = qs.filter(block_id=block_id)
+    mine = {}
+    if batch is not None and batch.pk:
+        mine = {x.harvest_id: x.quantity for x in batch.inputs.all()}
+        qs = qs | Harvest.objects.filter(pk__in=mine).select_related("block")
+    harvests = list(qs.distinct().order_by("date", "id"))
+    ids = [h.pk for h in harvests]
+    used = processed_quantities(ids, exclude_batch=batch.pk if batch is not None and batch.pk else None)
+    batches = {}
+    rows = ProcessingInput.objects.filter(harvest_id__in=ids).select_related("batch").order_by("batch__date", "id")
+    for x in rows:
+        if batch is None or x.batch_id != batch.pk:
+            batches.setdefault(x.harvest_id, []).append(x.batch.batch_no or str(x.batch_id))
+    out = []
+    for h in harvests:
+        done = used.get(h.pk, ZERO)
+        left = max(Decimal(h.quantity or 0) - done, ZERO)
+        if left <= 0 and h.pk not in mine:
+            continue
+        out.append(
+            {
+                "harvest": h,
+                "done": done,
+                "left": left,
+                "balance": done > 0,  # part of it was processed earlier: what is left is not new harvest
+                "batches": batches.get(h.pk, []),
+                "ticked": h.pk in mine,
+                "in_batch": mine.get(h.pk, ZERO),
+            }
+        )
+    return out
+
 
 class Expense(TimeStampedModel):
     date = models.DateField("Date", default=timezone.localdate)

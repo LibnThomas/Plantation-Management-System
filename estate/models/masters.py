@@ -1,5 +1,6 @@
 import datetime as dt
 import re
+from decimal import Decimal
 from itertools import pairwise
 
 from django.core.exceptions import ValidationError
@@ -76,6 +77,13 @@ class Product(LocalizedNameMixin, TimeStampedModel):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="+",
+    )
+    processed_until = models.DateField(
+        "All harvest processed up to",
+        null=True,
+        blank=True,
+        help_text="Harvest on or before this date is not offered for processing any more. "
+        "Set from Add: Processing batch; clear it here to offer that harvest again.",
     )
     is_active = models.BooleanField("Active", default=True)
 
@@ -414,6 +422,28 @@ class WageBook:
         return job.wages_from(pick_rate(self.rates.get(job_type_id, ()), on_date, ctx))
 
 
+def work_minutes(start, end):
+    """Minutes from start to end (both datetime.time)."""
+    return (end.hour * 60 + end.minute) - (start.hour * 60 + start.minute)
+
+
+def working_hours(start, end, break_minutes=0):
+    """Paid hours of a full day: 07:00 - 17:30 with a 60 minute break = 9.50. None without both times."""
+    if not (start and end):
+        return None
+    minutes = work_minutes(start, end) - (break_minutes or 0)
+    if minutes <= 0:
+        return None
+    return (Decimal(minutes) / 60).quantize(Decimal("0.01"))
+
+
+def full_day_hours(rate=None):
+    """Hours of a full day for a wage: the rate's working time, else App Settings > Hours in a full day."""
+    if rate is not None and rate.working_hours:
+        return rate.working_hours
+    return Decimal(appsettings.current().work_hours_per_day or 8)
+
+
 class WageRate(TimeStampedModel):
     """Salary details: the daily wage and OT rate of a job type from a date to a date - for everybody, or
     only for one plot, one employee, one employee type, or only registered employees / the Daily Labour
@@ -455,6 +485,15 @@ class WageRate(TimeStampedModel):
     )
     rate = money_field("Daily wage")
     ot_rate_per_hour = money_field("OT rate / hour", help_text="0 = use the job type's default OT rate")
+    # working time of a full day: from - to, less the break. Gives the cost of 1 hour (wage / working hours)
+    work_start = models.TimeField("Work starts", null=True, blank=True, help_text="e.g. 07:00 AM")
+    work_end = models.TimeField("Work ends", null=True, blank=True, help_text="e.g. 05:30 PM")
+    break_minutes = models.PositiveSmallIntegerField(
+        "Break (minutes)", default=0, help_text="Lunch / tea breaks inside the working time (not paid)"
+    )
+    working_hours = models.DecimalField(
+        "Working hours", max_digits=5, decimal_places=2, null=True, blank=True, editable=False
+    )
     effective_from = models.DateField("Date from", default=timezone.localdate)
     effective_to = models.DateField("Date to", null=True, blank=True, help_text="Leave blank if still in force")
     remarks = models.CharField("Remarks", max_length=200, blank=True, help_text="e.g. As per wage agreement 2026")
@@ -484,6 +523,16 @@ class WageRate(TimeStampedModel):
     def clean(self):
         if self.effective_to and self.effective_from and self.effective_to < self.effective_from:
             raise ValidationError({"effective_to": "'Date to' must be after 'Date from'."})
+        if bool(self.work_start) != bool(self.work_end):
+            raise ValidationError(
+                {"work_end" if self.work_start else "work_start": "Enter both times: work starts and work ends."}
+            )
+        if self.work_start and self.work_end:
+            minutes = work_minutes(self.work_start, self.work_end)
+            if minutes <= 0:
+                raise ValidationError({"work_end": "Work must end after it starts."})
+            if (self.break_minutes or 0) >= minutes:
+                raise ValidationError({"break_minutes": "The break is longer than the working time."})
         if self.employee_id:  # one employee: their type doesn't matter, and they are never in a count
             self.employment_type = None
             if self.workers == "count":
@@ -520,6 +569,7 @@ class WageRate(TimeStampedModel):
     def save(self, *args, **kwargs):
         if self.ot_rate_per_hour is None:
             self.ot_rate_per_hour = 0
+        self.working_hours = working_hours(self.work_start, self.work_end, self.break_minutes)
         if self.employee_id:
             self.employment_type = None
         old = (

@@ -25,6 +25,7 @@ from .forms import (
     PayrollGenerateForm,
     build_chemical_formset,
     build_form_class,
+    build_pay_line_formset,
     build_purchase_formset,
     build_wage_history_formset,
     style_fields,
@@ -286,12 +287,17 @@ def _rate_row(r):
         "workers": r.workers,
         "wage": str(r.rate),
         "ot": str(r.ot_rate_per_hour),
+        "hours": str(r.working_hours) if r.working_hours else "",
+        "start": r.work_start.strftime("%I:%M %p").lstrip("0") if r.work_start else "",
+        "end": r.work_end.strftime("%I:%M %p").lstrip("0") if r.work_end else "",
+        "brk": r.break_minutes or 0,
     }
 
 
 def _form_context_data(cfg, FormClass):
     """Data the form page needs to pre-fill rates / costs when something is picked."""
-    data = {}
+    # hours of a full day when a wage rate has no working time (App Settings): the cost of 1 hour
+    data = {"day_hours": str(appsettings.current().work_hours_per_day or 8)}
     if cfg.job_defaults:
         history = {}
         for r in m.WageRate.objects.order_by("-effective_from", "-id"):
@@ -465,6 +471,15 @@ def crud_form(request, slug, pk=None):
             else m.FieldOperationInput.objects.none(),
         )
         lines.mix_type = (data or {}).get("mix_type") or getattr(instance, "mix_type", "water")
+    elif cfg.model is m.GroupWorkEntry and not popup:
+        lines = build_pay_line_formset()(
+            data,
+            instance=instance or m.GroupWorkEntry(),
+            prefix="pay",
+            queryset=m.GroupWorkPayLine.objects.order_by("id") if instance else m.GroupWorkPayLine.objects.none(),
+        )
+        if data is not None:
+            lines.total_workers = _posted_workers(data)
     if (
         request.method == "POST"
         and form.is_valid()
@@ -487,6 +502,8 @@ def crud_form(request, slug, pk=None):
                     _save_receipt(request, form, obj)
                 if lines is not None:
                     _save_lines(request, lines, obj)
+                if cfg.model is m.ProcessingBatch and request.POST.get("harvest_pick") == "1":
+                    obj.allocate([int(x) for x in request.POST.getlist("harvest") if x.isdigit()])
             if history is not None:
                 history.instance = obj
                 for r in history.save(commit=False):
@@ -529,17 +546,33 @@ def crud_form(request, slug, pk=None):
     return _render_form(request, cfg, form, instance, history, FormClass, popup, lines)
 
 
+def _posted_workers(data):
+    """Workers of a Daily Labour Count form as sent: male + female, else the total (same rule as saving)."""
+
+    def number(name):
+        try:
+            return Decimal(str(data.get(name) or 0))
+        except (ArithmeticError, ValueError):
+            return Decimal(0)
+
+    both = number("male_workers") + number("female_workers")
+    return both if both else number("workers_count")
+
+
 def _save_lines(request, formset, parent):
-    """Purchases of a chemical, or the chemicals of a field-work entry (each line recalculates its
-    purchase, the chemical's stock and the entry's cost when saved / deleted)."""
+    """Purchases of a chemical, the chemicals of a field-work entry (each line recalculates its purchase,
+    the chemical's stock and the entry's cost when saved / deleted), or the wage lines of a Daily Labour
+    Count (the entry's total wages are worked out again)."""
     formset.instance = parent
     for line in formset.save(commit=False):
-        if not line.pk:
+        if not line.pk and hasattr(line, "created_by_id"):
             line.created_by = request.user
         line.save()
     for line in formset.deleted_objects:
         line.delete()
-    if isinstance(parent, m.FieldOperation):
+    if isinstance(parent, m.GroupWorkEntry):
+        parent.update_wages()
+    elif isinstance(parent, m.FieldOperation):
         parent.update_costs()
     else:
         parent.refresh_stock()
@@ -750,8 +783,22 @@ def _render_form(request, cfg, form, instance, history, FormClass, popup, lines=
             "popup": popup,
             **_payroll_edit_data(cfg, instance),
             **_sale_edit_data(cfg, instance),
+            "harvest_pick": _harvest_pick_data(request, cfg, instance, popup),
         },
     )
+
+
+def _harvest_pick_data(request, cfg, instance, popup):
+    """Processing batch page: the list of unprocessed harvest is loaded from processing_stock(); after a
+    failed save the ticks that were sent come back."""
+    if cfg.model is not m.ProcessingBatch or popup:
+        return None
+    sent = request.method == "POST" and request.POST.get("harvest_pick") == "1"
+    return {
+        "url": reverse("estate:processing_stock"),
+        "batch": instance.pk if instance else None,
+        "ticked": [int(x) for x in request.POST.getlist("harvest") if x.isdigit()] if sent else None,
+    }
 
 
 MIX_FIELDS = ("mix_type", "tank_litres", "mix_dose", "packet_size", "rounds", "mix_name")
@@ -893,6 +940,16 @@ def _payroll_edit_data(cfg, instance):
     if p:
         data.update(_salary_history(p))
         data["p"] = p
+        if p.breakdown:
+            # made by Generate Payroll: the lines (55 x 940, 34 x 860 ...) instead of one average daily rate
+            lines = []
+            for x in _payslip_lines(p):
+                basic, ot = Decimal(x.get("basic") or 0), Decimal(x.get("ot_amount") or 0)
+                lines.append({**x, "amount": basic + ot, "has_ot": Decimal(x.get("ot_hours") or 0) > 0})
+            lines.sort(key=lambda x: (x.get("job") or "", -Decimal(x.get("rate") or 0)))
+            data["breakdown_lines"] = lines
+            data["breakdown_days"] = sum((Decimal(x.get("days") or 0) for x in lines), Decimal(0))
+            data["breakdown_total"] = sum((x["amount"] for x in lines), Decimal(0))
     return data
 
 
@@ -964,6 +1021,65 @@ def crud_export_pdf(request, slug):
     if count > len(rows):
         pdf.note(ui("showing the first {n}; export CSV for all", n=len(rows)))
     return pdf.response(f"{slug}-{timezone.localdate()}.pdf")
+
+
+@login_required
+def processing_stock(request):
+    """Processing batch page. GET: the product's harvest up to the batch date that is not processed yet
+    (all of it, or the balance an earlier batch left). POST: all harvest of the product up to the date
+    counts as processed (Product > All harvest processed up to), to start clean after a mix-up."""
+    cfg = get_cfg("processing")
+    params = request.POST if request.method == "POST" else request.GET
+    product = (
+        m.Product.objects.filter(pk=params.get("product") or 0).first() if params.get("product", "").isdigit() else None
+    )
+    day = parse_date(params.get("date")) or timezone.localdate()
+    if product is None:
+        return JsonResponse({"ok": False, "rows": []})
+    if request.method == "POST":
+        if not cfg.can_edit(request.user):
+            return JsonResponse({"ok": False, "detail": ui("Only an administrator can change this list.")}, status=403)
+        product.processed_until = day
+        product.save(update_fields=["processed_until", "updated_at"])
+        return JsonResponse(
+            {
+                "ok": True,
+                "detail": ui(
+                    "All {product} harvest up to {date} is marked as processed.",
+                    product=str(product),
+                    date=dates.fmt(day),
+                ),
+            }
+        )
+    batch = None
+    if params.get("batch", "").isdigit():
+        batch = m.ProcessingBatch.objects.filter(pk=int(params["batch"])).first()
+    block_id = int(params["block"]) if params.get("block", "").isdigit() else None
+    rows = m.unprocessed_harvest(product, day, block_id, batch)
+    return JsonResponse(
+        {
+            "ok": True,
+            "product": str(product),
+            "unit": str(product.unit) if product.unit_id else "kg",
+            "processed_until": dates.fmt(product.processed_until) if product.processed_until else "",
+            "rows": [
+                {
+                    "id": r["harvest"].pk,
+                    "date": dates.fmt(r["harvest"].date),
+                    "block": str(r["harvest"].block) if r["harvest"].block_id else "",
+                    "round": r["harvest"].harvest_round,
+                    "quantity": float(r["harvest"].quantity),
+                    "done": float(r["done"]),
+                    "left": float(r["left"]),
+                    "balance": r["balance"],
+                    "batches": r["batches"],
+                    "ticked": r["ticked"],
+                    "in_batch": float(r["in_batch"]),
+                }
+                for r in rows
+            ],
+        }
+    )
 
 
 @login_required

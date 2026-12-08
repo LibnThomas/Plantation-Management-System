@@ -1,0 +1,16 @@
+{% load core_tags %}<div class="col-12">
+  <div class="pay-lines" id="payLines">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+      <div>
+        <div class="fw-semibold small"><i class="bi bi-person-dash text-primary"></i> {% t "Workers paid a different wage" %}</div>
+        <div class="form-text mt-0">{% t "e.g. 17 of the 24 workers left 1 hour early and get 860: add a line 17 x 860. Workers not on a line get the wage per worker above." %}</div>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline-primary" id="addPayLine"><i class="bi bi-plus"></i> {% t "Add a wage line" %}</button>
+    </div>
+    {{ lines.management_form }}
+    {% for e in lines.non_form_errors %}<div class="alert alert-danger py-2 small mb-2">{{ e }}</div>{% endfor %}
+    <div id="payRows">{% for f in lines %}{% include "estate/_pay_row.html" %}{% endfor %}</div>
+    <div class="small pay-rest" id="payRest"></div>
+    <template id="payTemplate">{% with f=lines.empty_form %}{% include "estate/_pay_row.html" %}{% endwith %}</template>
+  </div>
+</div>

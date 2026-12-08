@@ -24,6 +24,7 @@ from decimal import Decimal
 from core.i18n import ui
 
 from . import models as m
+from .models.base import q2
 
 SOURCES = OrderedDict(
     [
@@ -153,7 +154,12 @@ def calculate(emp, d1, d2, ctx=None, block_ids=None):
 def calculate_counts(d1, d2, job_type=None, block_ids=None):
     """Daily Labour Count entries of the period, per gang leader (None = entries without one):
     {gang_leader_id: result}. One breakdown line per work type and rate."""
-    qs = m.GroupWorkEntry.objects.filter(date__range=(d1, d2)).select_related("job_type").order_by("date", "id")
+    qs = (
+        m.GroupWorkEntry.objects.filter(date__range=(d1, d2))
+        .select_related("job_type")
+        .prefetch_related("pay_lines")
+        .order_by("date", "id")
+    )
     if job_type is not None:
         qs = qs.filter(job_type=job_type)
     if block_ids:
@@ -163,26 +169,33 @@ def calculate_counts(d1, d2, job_type=None, block_ids=None):
         if not g.workers_count and not g.ot_total_hours:
             continue
         lines = per_leader.setdefault(g.gang_leader_id, OrderedDict())
-        line = lines.setdefault(
-            (g.job_type_id, g.wage_per_worker, g.ot_rate_per_hour),
-            {
-                "source": "count",
-                "job": g.job_type.name,
-                "job_id": g.job_type_id,
-                "entries": 0,
-                "rate": g.wage_per_worker or D0,
-                "ot_rate": g.ot_rate_per_hour or D0,
-                "days": D0,
-                "ot_hours": D0,
-                "basic": D0,
-                "ot_sum": D0,
-            },
-        )
-        line["entries"] += 1
-        line["days"] += g.workers_count  # man-days
-        line["ot_hours"] += g.ot_total_hours or D0
-        line["basic"] += g.total_wages or D0  # as saved on the day (count x wage)
-        line["ot_sum"] += g.ot_amount or D0
+        # one line per wage: workers on a wage line (e.g. 17 who left early at 860), the rest at the wage
+        pieces = g.wage_pieces(list(g.pay_lines.all()))
+        ot_piece = next((i for i, p in enumerate(pieces) if p[2]), 0)  # overtime goes with the usual wage
+        for i, (workers, wage, _rest) in enumerate(pieces):
+            if not workers and i != ot_piece:
+                continue
+            line = lines.setdefault(
+                (g.job_type_id, wage, g.ot_rate_per_hour),
+                {
+                    "source": "count",
+                    "job": g.job_type.name,
+                    "job_id": g.job_type_id,
+                    "entries": 0,
+                    "rate": wage or D0,
+                    "ot_rate": g.ot_rate_per_hour or D0,
+                    "days": D0,
+                    "ot_hours": D0,
+                    "basic": D0,
+                    "ot_sum": D0,
+                },
+            )
+            line["days"] += workers  # man-days
+            line["basic"] += q2(workers * (wage or D0))  # as saved on the day (workers x wage)
+            if i == ot_piece:
+                line["entries"] += 1
+                line["ot_hours"] += g.ot_total_hours or D0
+                line["ot_sum"] += g.ot_amount or D0
     results = OrderedDict()
     for leader_id, lines in per_leader.items():
         man_days = sum((x["days"] for x in lines.values()), D0)

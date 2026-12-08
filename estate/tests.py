@@ -1253,6 +1253,252 @@ class PageTests(TestCase):
         self.assertEqual((p2.pk, p2.bonus, p2.basic_amount), (p.pk, D(250), D(1000)))
 
 
+class WorkingTimeAndWageLineTests(TestCase):
+    """Wage rate: working time -> the cost of 1 hour. Daily Labour Count: workers paid a different wage
+    (e.g. 17 of 24 left 1 hour early and get 860 instead of 940)."""
+
+    def setUp(self):
+        self.admin = get_user_model().objects.create_superuser("admin", "admin@example.com", "pw")
+        self.client.force_login(self.admin)
+        self.job = m.JobType.objects.create(name="Picking", default_daily_wage=D(500), default_ot_rate=D(70))
+        self.rate = m.WageRate.objects.create(
+            job_type=self.job,
+            rate=D(940),
+            ot_rate_per_hour=D(80),
+            work_start=dt.time(7, 0),
+            work_end=dt.time(17, 30),
+            break_minutes=60,
+            effective_from=dt.date(2026, 1, 1),
+        )
+
+    def post(self, **extra):
+        data = {
+            "date": "08/12/26",
+            "job_type": self.job.pk,
+            "workers_count": "0",
+            "male_workers": "14",
+            "female_workers": "10",
+            "wage_per_worker": "940",
+            "ot_rate_per_hour": "80",
+            "ot_morning_workers": "0",
+            "ot_morning_hours": "0",
+            "ot_evening_workers": "0",
+            "ot_evening_hours": "0",
+            "area_covered_acres": "0",
+            "pay-TOTAL_FORMS": "0",
+            "pay-INITIAL_FORMS": "0",
+            **extra,
+        }
+        return self.client.post("/m/group-work/add/", data)
+
+    def test_working_hours_of_a_wage_rate(self):
+        self.assertEqual(self.rate.working_hours, D("9.50"))
+        self.assertEqual(m.full_day_hours(self.rate), D("9.50"))
+        self.assertEqual(m.full_day_hours(None), D(8))  # App Settings > Hours in a full working day
+        bad = m.WageRate(job_type=self.job, rate=D(1), work_start=dt.time(17, 0), work_end=dt.time(7, 0))
+        with self.assertRaises(ValidationError):
+            bad.full_clean()
+        page = self.client.get(f"/m/wage-rates/{self.rate.pk}/edit/")
+        self.assertContains(page, 'type="time"')
+        self.assertContains(page, 'value="07:00"')
+
+    def test_wage_lines_and_the_rest_at_the_full_wage(self):
+        resp = self.post(
+            **{
+                "pay-TOTAL_FORMS": "2",
+                "pay-0-workers": "17",
+                "pay-0-wage": "860",
+                "pay-1-workers": "2",
+                "pay-1-wage": "900",
+            }
+        )
+        self.assertEqual(resp.status_code, 302)
+        g = m.GroupWorkEntry.objects.get()
+        # 17 x 860 + 2 x 900 + the other 5 x 940
+        self.assertEqual(g.total_wages, D("21120.00"))
+        self.assertEqual(g.total_cost, D("21120.00"))
+        lines = payroll.calculate_counts(g.date, g.date)[None]["lines"]
+        self.assertEqual(
+            sorted((D(x["days"]), D(x["rate"]), D(x["basic"])) for x in lines),
+            [(D(2), D(900), D(1800)), (D(5), D(940), D(4700)), (D(17), D(860), D(14620))],
+        )
+        # without lines: everybody at the wage per worker, as before
+        page = self.client.get(f"/m/group-work/{g.pk}/edit/")
+        self.assertContains(page, 'id="payRows"')
+        lines = list(g.pay_lines.values_list("pk", flat=True))
+        data = {
+            "pay-TOTAL_FORMS": "2",
+            "pay-INITIAL_FORMS": "2",
+            "pay-0-id": str(lines[0]),
+            "pay-0-workers": "17",
+            "pay-0-wage": "860",
+            "pay-0-DELETE": "on",
+            "pay-1-id": str(lines[1]),
+            "pay-1-workers": "2",
+            "pay-1-wage": "900",
+            "pay-1-DELETE": "on",
+            "confirm_duplicate": "1",
+        }
+        resp = self.client.post(
+            f"/m/group-work/{g.pk}/edit/",
+            {**{k: v for k, v in self.post_data().items()}, **data},
+        )
+        self.assertEqual(resp.status_code, 302)
+        g.refresh_from_db()
+        self.assertEqual((g.total_wages, g.pay_lines.count()), (D("22560.00"), 0))
+
+    def post_data(self):
+        return {
+            "date": "08/12/26",
+            "job_type": self.job.pk,
+            "workers_count": "0",
+            "male_workers": "14",
+            "female_workers": "10",
+            "wage_per_worker": "940",
+            "ot_rate_per_hour": "80",
+            "ot_morning_workers": "0",
+            "ot_morning_hours": "0",
+            "ot_evening_workers": "0",
+            "ot_evening_hours": "0",
+            "area_covered_acres": "0",
+        }
+
+    def test_payroll_edit_shows_how_it_was_calculated(self):
+        self.post(**{"pay-TOTAL_FORMS": "1", "pay-0-workers": "17", "pay-0-wage": "860"})
+        day = m.GroupWorkEntry.objects.get().date
+        calc = payroll.calculate_counts(day, day)[None]
+        pay = m.SalaryPayment.objects.create(
+            period_from=day, period_to=day, breakdown=calc["lines"], status=m.PaymentStatus.objects.first()
+        )
+        page = self.client.get(f"/m/salary-payments/{pay.pk}/edit/")
+        self.assertContains(page, "How it was calculated")
+        self.assertContains(page, "17 × 860.00")
+        self.assertContains(page, "7 × 940.00")
+        self.assertNotContains(page, 'name="daily_rate"')  # no single average rate any more
+        resp = self.client.post(
+            f"/m/salary-payments/{pay.pk}/edit/",
+            {
+                "period_from": "08/12/26",
+                "period_to": "08/12/26",
+                "bonus": "100",
+                "advance_deduction": "0",
+                "other_deduction": "0",
+                "status": m.PaymentStatus.objects.first().pk,
+            },
+        )
+        self.assertEqual(resp.status_code, 302, resp.content[:2000])
+        pay.refresh_from_db()
+        self.assertEqual((pay.basic_amount, pay.gross_amount), (D("21200.00"), D("21300.00")))
+
+    def test_more_workers_on_lines_than_in_the_entry(self):
+        resp = self.post(**{"pay-TOTAL_FORMS": "1", "pay-0-workers": "30", "pay-0-wage": "860"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "The wage lines have 30")
+        self.assertFalse(m.GroupWorkEntry.objects.exists())
+
+
+class ProcessingHarvestTests(TestCase):
+    """Add: Processing batch - pick the harvest being processed (320 kg on 1/12 + 20 kg on 2/12 = 340 kg);
+    processing less (250 kg) leaves a balance that is offered next time with a warning; a mix-up can be
+    cleared by marking everything up to a date as processed."""
+
+    def setUp(self):
+        self.admin = get_user_model().objects.create_superuser("admin", "admin@example.com", "pw")
+        self.client.force_login(self.admin)
+        self.prod = m.Product.objects.create(name="Test cardamom")
+        self.h1 = m.Harvest.objects.create(product=self.prod, date=dt.date(2026, 12, 1), quantity=D(320))
+        self.h2 = m.Harvest.objects.create(product=self.prod, date=dt.date(2026, 12, 2), quantity=D(20))
+        self.process = lookup(m.ProcessType)
+
+    def post(self, qty, harvest, url="/m/processing/add/", day="02/12/26"):
+        data = {
+            "date": day,
+            "product": self.prod.pk,
+            "process_type": self.process.pk,
+            "input_quantity": str(qty),
+            "output_quantity": "55",
+            "processing_cost": "0",
+            "harvest_pick": "1",
+            "harvest": [str(h.pk) for h in harvest],
+        }
+        return self.client.post(url, data)
+
+    def stock(self, day="2026-12-05", **extra):
+        r = self.client.get("/m/processing/harvest/", {"product": self.prod.pk, "date": day, **extra})
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def test_ticked_harvest_and_the_balance_left(self):
+        data = self.stock("2026-12-02")
+        self.assertEqual(
+            [(r["id"], r["left"], r["balance"]) for r in data["rows"]],
+            [(self.h1.pk, 320, False), (self.h2.pk, 20, False)],
+        )
+        self.assertEqual(self.stock("2026-12-01")["rows"][0]["left"], 320)  # harvest after the date is not offered
+        # processed 250 of the 340 ticked: the oldest harvest is used first
+        self.assertEqual(self.post(250, [self.h1, self.h2]).status_code, 302)
+        batch = m.ProcessingBatch.objects.get()
+        self.assertEqual(list(batch.inputs.values_list("harvest_id", "quantity")), [(self.h1.pk, D(250))])
+        # next time: 70 kg balance of that batch (with a warning) + the 20 kg not touched = 90 kg
+        rows = self.stock()["rows"]
+        self.assertEqual(
+            [(r["left"], r["done"], r["balance"], r["batches"]) for r in rows],
+            [(70, 250, True, [batch.batch_no]), (20, 0, False, [])],
+        )
+        # the rest processed: nothing is waiting any more
+        self.assertEqual(self.post(90, [self.h1, self.h2], day="05/12/26").status_code, 302)
+        self.assertEqual(self.stock()["rows"], [])
+
+    def test_editing_a_batch_moves_its_harvest(self):
+        self.post(250, [self.h1, self.h2])
+        batch = m.ProcessingBatch.objects.get()
+        rows = self.stock("2026-12-02", batch=batch.pk)["rows"]
+        # its own harvest is shown as ticked (and not as a balance of itself)
+        self.assertEqual(
+            [(r["ticked"], r["in_batch"], r["left"], r["balance"]) for r in rows],
+            [(True, 250, 320, False), (False, 0, 20, False)],
+        )
+        self.assertEqual(self.post(330, [self.h1, self.h2], url=f"/m/processing/{batch.pk}/edit/").status_code, 302)
+        self.assertEqual(
+            list(batch.inputs.values_list("harvest_id", "quantity")), [(self.h1.pk, D(320)), (self.h2.pk, D(10))]
+        )
+        # more than the ticked harvest: only what was ticked is counted as processed
+        self.post(500, [self.h2], url=f"/m/processing/{batch.pk}/edit/")
+        self.assertEqual(list(batch.inputs.values_list("harvest_id", "quantity")), [(self.h2.pk, D(20))])
+        # saved without the harvest list (e.g. from the phone app): the harvest it used is kept
+        data = {"date": "02/12/26", "product": self.prod.pk, "process_type": self.process.pk}
+        data.update(input_quantity="20", output_quantity="5", processing_cost="0")
+        self.client.post(f"/m/processing/{batch.pk}/edit/", data)
+        self.assertEqual(batch.inputs.count(), 1)
+
+    def test_mark_everything_processed_up_to_a_date(self):
+        self.post(250, [self.h1])
+        r = self.client.post("/m/processing/harvest/", {"product": self.prod.pk, "date": "2026-12-01"})
+        self.assertEqual(r.json()["ok"], True)
+        self.prod.refresh_from_db()
+        self.assertEqual(self.prod.processed_until, dt.date(2026, 12, 1))
+        # the 70 kg balance of 1/12 is gone, the 20 kg of 2/12 is still offered
+        data = self.stock()
+        self.assertEqual([r["id"] for r in data["rows"]], [self.h2.pk])
+        self.assertEqual(data["processed_until"], "01/12/26")
+        # cleared in Products / Crops: offered again
+        self.prod.processed_until = None
+        self.prod.save()
+        self.assertEqual(len(self.stock()["rows"]), 2)
+        # not signed in: nothing is changed
+        self.client.logout()
+        r = self.client.post("/m/processing/harvest/", {"product": self.prod.pk, "date": "2026-12-05"})
+        self.assertEqual(r.status_code, 302)
+        self.prod.refresh_from_db()
+        self.assertIsNone(self.prod.processed_until)
+
+    def test_the_page_shows_the_harvest_list(self):
+        r = self.client.get("/m/processing/add/")
+        self.assertContains(r, 'id="harvestPick"')
+        self.assertContains(r, "/m/processing/harvest/")
+        self.assertNotContains(self.client.get("/m/harvests/add/"), 'id="harvestPick"')
+
+
 class LanguageAndLabelTests(TestCase):
     def setUp(self):
         self.client.force_login(get_user_model().objects.create_superuser("admin", "admin@example.com", "pw"))

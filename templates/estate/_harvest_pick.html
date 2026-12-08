@@ -1,0 +1,162 @@
+{% load core_tags %}<div class="col-12">
+  <div class="harvest-pick" id="harvestPick">
+    <input type="hidden" name="harvest_pick" value="1">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+      <div>
+        <div class="fw-semibold small"><i class="bi bi-basket text-primary"></i> {% t "Harvest to process" %} <span class="badge badge-soft ms-1" data-hp="badge" hidden></span></div>
+        <div class="form-text mt-0">{% t "Tick the harvest you are processing: the total quantity (input, raw) is filled for you. Processed less? Type the real quantity: the rest stays unprocessed (the oldest harvest is used first) and is offered again next time." %}</div>
+      </div>
+      <div class="d-flex flex-wrap gap-1">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-hp="all">{% t "Tick all" %}</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-hp="none">{% t "Clear" %}</button>
+      </div>
+    </div>
+    <div class="alert alert-warning small py-2 mb-2" data-hp="balancenote" hidden><i class="bi bi-exclamation-triangle-fill"></i> <span></span></div>
+    <div class="small text-muted py-2" data-hp="empty">{% t "Choose the product and the date to see its harvest that is not processed yet." %}</div>
+    <div class="table-responsive" data-hp="tablewrap" hidden>
+      <table class="table table-sm align-middle mb-0 hp-table">
+        <thead><tr>
+          <th class="text-center" style="width:2.2rem"></th>
+          <th>{% t "Harvest date" %}</th><th>{% t "Block / Plot" %}</th>
+          <th class="text-end">{% t "Harvested" %}</th><th class="text-end">{% t "Processed before" %}</th>
+          <th class="text-end">{% t "Not processed" %}</th><th></th>
+        </tr></thead>
+        <tbody data-hp="rows"></tbody>
+        <tfoot><tr><td></td><td colspan="4" class="fw-semibold">{% t "Ticked" %}</td><td class="text-end fw-semibold" data-hp="sum">0</td><td></td></tr></tfoot>
+      </table>
+    </div>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
+      <div class="small text-muted" data-hp="cutoff"></div>
+      <button type="button" class="btn btn-sm btn-outline-danger" data-hp="mark" hidden><i class="bi bi-check2-all"></i> <span></span></button>
+    </div>
+  </div>
+</div>
+<div class="modal fade" id="markProcessedModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+  <div class="modal-body p-4">
+    <div class="d-flex align-items-center gap-3 mb-3"><div class="renew-dot text-bg-warning"><i class="bi bi-check2-all"></i></div><h5 class="mb-0">{% t "Mark as processed" %}</h5></div>
+    <p class="mb-2" data-hp="marktext"></p>
+    <p class="small text-muted mb-0">{% t "Use this when the list is wrong (e.g. harvest processed before this was used). Nothing is deleted: to offer that harvest again, clear 'All harvest processed up to' in Products / Crops." %}</p>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% t "Cancel" %}</button>
+    <button type="button" class="btn btn-warning" data-hp="markgo"><i class="bi bi-check2-all"></i> {% t "Mark as processed" %}</button></div>
+</div></div></div>
+{{ harvest_pick|json_script:"harvest-pick" }}
+<script id="harvest-pick-text" type="application/json">{"badge": "{% filter escapejs %}{% t '{n} not processed' %}{% endfilter %}", "balance": "{% filter escapejs %}{% t 'Balance of {batches}' %}{% endfilter %}", "balanceNote": "{% filter escapejs %}{% t '{qty} is the balance left from earlier processing ({batches}) - it is not new harvest.' %}{% endfilter %}", "none": "{% filter escapejs %}{% t 'No harvest of {product} up to {date} is waiting to be processed.' %}{% endfilter %}", "cutoff": "{% filter escapejs %}{% t 'All harvest up to {date} is marked as processed.' %}{% endfilter %}", "mark": "{% filter escapejs %}{% t 'Mark all {product} harvest up to {date} as processed' %}{% endfilter %}", "markText": "{% filter escapejs %}{% t 'All {product} harvest up to {date} counts as processed: it is not offered here any more and no balance is shown for it.' %}{% endfilter %}", "less": "{% filter escapejs %}{% t 'Processing {qty} of the {ticked} ticked: {rest} stays unprocessed and is offered next time (as a balance).' %}{% endfilter %}", "more": "{% filter escapejs %}{% t 'More than the ticked harvest ({ticked}).' %}{% endfilter %}", "auto": "{% filter escapejs %}{% t 'Total of the ticked harvest.' %}{% endfilter %}", "thisBatch": "{% filter escapejs %}{% t 'in this batch' %}{% endfilter %}"}</script>
+<script>
+// runs once the whole form is on the page (this part comes before the quantity boxes)
+document.addEventListener("DOMContentLoaded", function () {
+  "use strict";
+  const cfg = JSON.parse(document.getElementById("harvest-pick").textContent || "null");
+  if (!cfg || !document.getElementById("id_input_quantity")) return;
+  const T = JSON.parse(document.getElementById("harvest-pick-text").textContent);
+  const box = document.getElementById("harvestPick");
+  const q = (k) => box.querySelector(`[data-hp="${k}"]`);
+  const $ = (n) => document.getElementById("id_" + n);
+  const fill = (t, v) => String(t).replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
+  const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const nf = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 });
+  const product = $("product"), date = $("date"), block = $("block"), input = $("input_quantity");
+  const form = input.form, csrf = form.querySelector("[name=csrfmiddlewaretoken]").value;
+  let unit = "kg", rows = [], manual = false, firstLoad = true, ticked = cfg.ticked ? new Set(cfg.ticked) : null;
+  const qty = (x) => nf.format(x) + " " + unit;
+  const iso = () => (window.pmsDate && date ? window.pmsDate.toISO(date.value) : "") || "";
+
+  function hint(html) {
+    let h = input.parentElement.querySelector(".hp-hint");
+    if (!h) { h = document.createElement("div"); h.className = "form-text hp-hint"; input.parentElement.appendChild(h); }
+    h.innerHTML = html;
+  }
+  const tickedSum = () => rows.filter((r) => r.box.checked).reduce((s, r) => s + r.left, 0);
+  function update(fromTick) {
+    const sum = tickedSum();
+    q("sum").textContent = qty(sum);
+    if (fromTick && !manual) { input.value = sum ? String(Math.round(sum * 1000) / 1000) : input.value; input.dispatchEvent(new Event("input", { bubbles: true })); }
+    const now = parseFloat(input.value) || 0;
+    if (!rows.some((r) => r.box.checked)) { hint(""); return; }
+    if (Math.abs(now - sum) < 0.0005) hint(esc(T.auto));
+    else if (now < sum) hint(`<span class="text-warning-emphasis fw-semibold">${esc(fill(T.less, { qty: qty(now), ticked: qty(sum), rest: qty(sum - now) }))}</span>`);
+    else hint(`<span class="text-danger">${esc(fill(T.more, { ticked: qty(sum) }))}</span>`);
+  }
+  function draw(data) {
+    unit = data.unit || "kg";
+    const body = q("rows");
+    const left = data.rows.reduce((s, r) => s + r.left, 0);
+    q("badge").hidden = !data.rows.length;
+    q("badge").textContent = fill(T.badge, { n: qty(left) });
+    q("empty").hidden = !!data.rows.length;
+    q("empty").textContent = data.rows.length ? "" : fill(T.none, { product: data.product, date: date.value });
+    q("tablewrap").hidden = !data.rows.length;
+    q("cutoff").textContent = data.processed_until ? fill(T.cutoff, { date: data.processed_until }) : "";
+    const mark = q("mark");
+    mark.hidden = !data.rows.length;
+    mark.querySelector("span").textContent = fill(T.mark, { product: data.product, date: date.value });
+    mark.dataset.text = fill(T.markText, { product: data.product, date: date.value });
+    // balances left by earlier batches: a warning, they are not new harvest
+    const bal = data.rows.filter((r) => r.balance && r.left > 0);
+    const note = q("balancenote");
+    note.hidden = !bal.length;
+    if (bal.length) {
+      const names = [...new Set(bal.flatMap((r) => r.batches))].join(", ");
+      note.querySelector("span").textContent = fill(T.balanceNote, { qty: qty(bal.reduce((s, r) => s + r.left, 0)), batches: names });
+    }
+    // ticks survive a reload (another date or block, or the list loading again); the first time they
+    // come from the batch being edited (or the form sent back with a mistake)
+    const keep = ticked || (rows.length ? new Set(rows.filter((r) => r.box.checked).map((r) => r.id)) : null);
+    body.innerHTML = "";
+    rows = [];
+    data.rows.forEach((r) => {
+      const tr = document.createElement("tr");
+      if (r.balance) tr.className = "hp-balance";
+      const on = keep ? keep.has(r.id) : r.ticked;
+      tr.innerHTML = `<td class="text-center"><input type="checkbox" class="form-check-input" name="harvest" value="${r.id}" ${on ? "checked" : ""} aria-label="${esc(r.date)}"></td>` +
+        `<td class="text-nowrap">${esc(r.date)}${r.round ? ` <span class="text-muted small">${esc(r.round)}</span>` : ""}</td>` +
+        `<td>${esc(r.block || "–")}</td><td class="text-end text-nowrap">${esc(qty(r.quantity))}</td>` +
+        `<td class="text-end text-nowrap">${r.done ? esc(qty(r.done)) : "–"}</td>` +
+        `<td class="text-end text-nowrap fw-semibold">${esc(qty(r.left))}${r.in_batch ? `<div class="small text-muted fw-normal">${esc(nf.format(r.in_batch))} ${esc(T.thisBatch)}</div>` : ""}</td>` +
+        `<td>${r.balance ? `<span class="badge text-bg-warning">${esc(fill(T.balance, { batches: r.batches.join(", ") }))}</span>` : ""}</td>`;
+      body.appendChild(tr);
+      rows.push({ id: r.id, box: tr.querySelector("input"), left: r.left });
+    });
+    // editing a batch, or typed by hand before: keep the quantity typed
+    const first = firstLoad;
+    if (firstLoad) manual = (cfg.batch || cfg.ticked) ? Math.abs((parseFloat(input.value) || 0) - tickedSum()) > 0.0005 : false;
+    firstLoad = false;
+    ticked = null;
+    // the list changed under the ticks: the quantity follows them unless it was typed by hand
+    update(!first && !manual && rows.some((r) => r.box.checked));
+  }
+  let request = 0, lastKey = null;
+  async function load(force) {
+    // only when the product, date or block really changed (a box can fire "change" without a new value)
+    const key = [product.value, iso(), block ? block.value : ""].join("|");
+    if (!force && key === lastKey) return;
+    if (lastKey !== null && key !== lastKey) manual = false;
+    lastKey = key;
+    if (!product.value) { draw({ rows: [], product: "", unit }); q("empty").textContent = q("empty").dataset.pick || q("empty").textContent; return; }
+    const n = ++request;
+    const params = new URLSearchParams({ product: product.value, date: iso(), block: block ? block.value : "", batch: cfg.batch || "" });
+    try {
+      const r = await fetch(cfg.url + "?" + params, { credentials: "same-origin" });
+      const data = await r.json();
+      if (n === request && data.ok) draw(data);
+    } catch (e) { /* the quantity can still be typed */ }
+  }
+  q("empty").dataset.pick = q("empty").textContent;
+  box.addEventListener("change", (e) => { if (e.target.name === "harvest") update(true); });
+  q("all").addEventListener("click", () => { rows.forEach((r) => { r.box.checked = true; }); update(true); });
+  q("none").addEventListener("click", () => { rows.forEach((r) => { r.box.checked = false; }); update(true); });
+  input.addEventListener("input", (e) => { if (e.isTrusted) manual = true; update(false); });
+  [product, date, block].forEach((el) => el && el.addEventListener("change", () => load()));
+  // mark everything up to the date as processed (after a mix-up)
+  const modalEl = document.getElementById("markProcessedModal"), modal = new bootstrap.Modal(modalEl);
+  q("mark").addEventListener("click", () => { modalEl.querySelector('[data-hp="marktext"]').textContent = q("mark").dataset.text; modal.show(); });
+  modalEl.querySelector('[data-hp="markgo"]').addEventListener("click", async () => {
+    const body = new URLSearchParams({ product: product.value, date: iso() });
+    try {
+      const r = await fetch(cfg.url, { method: "POST", body, headers: { "X-CSRFToken": csrf }, credentials: "same-origin" });
+      if (r.ok) { modal.hide(); manual = false; load(true); }
+    } catch (e) { /* stays open */ }
+  });
+  load();
+});
+</script>

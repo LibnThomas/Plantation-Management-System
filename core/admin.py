@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin
 
 from .master import is_master
-from .models import ActivityLog, FontChoice, Label, ThemePreset, UserPreference
+from .models import ActivityLog, FontChoice, Label, ModuleSetting, SubscriptionLog, ThemePreset, UserPreference
 
 
 @admin.register(Label)
@@ -46,6 +46,38 @@ class ActivityLogAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return is_master(request.user)
+
+
+class MasterViewOnly(admin.ModelAdmin):
+    """Records the master login keeps in App Settings (subscription history, module switches): only the
+    master login sees them here, and only to look at - they are changed in App Settings."""
+
+    def has_module_permission(self, request):
+        return is_master(request.user)
+
+    def has_view_permission(self, request, obj=None):
+        return is_master(request.user)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SubscriptionLog)
+class SubscriptionLogAdmin(MasterViewOnly):
+    list_display = ["changed_at", "username", "source", "old_date", "new_date", "note"]
+    list_filter = ["source"]
+
+
+@admin.register(ModuleSetting)
+class ModuleSettingAdmin(MasterViewOnly):
+    list_display = ["key", "enabled", "updated_at"]
+    list_filter = ["enabled"]
 
 
 User = get_user_model()

@@ -57,6 +57,18 @@
                 {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
                 {% for e in field.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
               </div>
+            {% elif field.name == 'daily_rate' and breakdown_lines %}{# made by Generate Payroll: how, instead of an average rate #}
+              <div class="col-12 col-md-6 col-lg-4">
+                <div class="form-label small fw-semibold mb-1">{% t "How it was calculated" %}</div>
+                <div class="calc-breakdown">
+                  {% for l in breakdown_lines %}<div class="cb-line">
+                    <div class="d-flex justify-content-between gap-2"><span class="fw-semibold text-nowrap">{{ l.days|num }} × {{ l.rate|inr }}{% if l.has_ot %} + {{ l.ot_hours|num }} h × {{ l.ot_rate|inr }}{% endif %}</span><span class="text-nowrap">{{ l.amount|inr }}</span></div>
+                    <span class="badge badge-soft">{{ l.label }}</span>
+                  </div>{% endfor %}
+                  {% if breakdown_lines|length > 1 %}<div class="cb-total d-flex justify-content-between gap-2"><span>{% t "Total" %} · {{ breakdown_days|num }} {% if p.is_labour_count %}{% t "man-days" %}{% else %}{% t "days" %}{% endif %}</span><strong class="text-nowrap">{{ breakdown_total|inr }}</strong></div>{% endif %}
+                </div>
+                <div class="form-text">{% t "Calculated by Generate Payroll. Re-generate to change it." %}</div>
+              </div>
             {% elif field.field.widget.input_type == 'checkbox' %}
               <div class="col-12 col-md-6 d-flex align-items-end">
                 <div class="form-check form-switch">{{ field }} <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label></div>
@@ -69,6 +81,8 @@
                 {% for e in field.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
               </div>
             {% endif %}
+            {% if lines and cfg.slug == 'group-work' and field.name == 'ot_rate_per_hour' %}{% include "estate/_pay_lines.html" %}{% endif %}
+            {% if harvest_pick and field.name == 'block' %}{% include "estate/_harvest_pick.html" %}{% endif %}
           {% endfor %}
           </div>
           {% if lines and cfg.slug == 'field-operations' %}{% include "estate/_field_chemicals.html" %}{% endif %}
@@ -226,7 +240,13 @@
     <div class="card mb-3" id="liveCalc"><div class="card-header"><i class="bi bi-calculator"></i> {% t "Cost of this entry (live)" %}</div>
       <ul class="list-group list-group-flush small">
         {% if cfg.slug == 'group-work' %}
+        <li class="list-group-item calc-hours"><div class="d-flex justify-content-between gap-2"><span class="text-muted">{% t "Working time" %}</span><strong class="text-end" data-calc="hours">–</strong></div>
+          <div class="text-muted calc-sub" data-calc="hoursnote"></div></li>
+        <li class="list-group-item"><div class="d-flex justify-content-between gap-2"><span class="text-muted">{% t "1 hour costs" %}</span><strong class="text-nowrap" data-calc="perhour">–</strong></div>
+          <div class="text-muted calc-sub" data-calc="perhournote"></div></li>
+        <li class="list-group-item calc-lines" data-calc="lines"></li>
         <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Total wages" %}</span><strong class="text-nowrap" data-calc="wages">0</strong></li>
+        <li class="list-group-item calc-less" data-calc="less" hidden></li>
         <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "OT hours (morning + evening)" %}</span><strong class="text-nowrap" data-calc="othours">0</strong></li>
         <li class="list-group-item d-flex justify-content-between"><span class="text-muted">{% t "Overtime amount" %}</span><strong class="text-nowrap" data-calc="otamt">0</strong></li>
         {% elif cfg.slug == 'processing' %}
@@ -259,6 +279,7 @@
     <div class="modal-body"><iframe id="addNewFrame" title="{% t 'Add new' %}"></iframe></div>
   </div></div>
 </div>
+<script id="pay-text" type="application/json">{"h": "{% filter escapejs %}{% t '{n} h' %}{% endfilter %}", "hour": "{% filter escapejs %}{% t '1 hour = {wage} ÷ {hours} = {cost}' %}{% endfilter %}", "time": "{% filter escapejs %}{% t 'Working time {start} – {end} = {span}, less {brk} min break = {hours}' %}{% endfilter %}", "noTimes": "{% filter escapejs %}{% t 'Enter when work starts and ends (and the break) to get the cost of 1 hour from the working time.' %}{% endfilter %}", "settings": "{% filter escapejs %}{% t 'hours in a full working day, App Settings' %}{% endfilter %}", "span": "{% filter escapejs %}{% t '{start} – {end}, less {brk} min break' %}{% endfilter %}", "calc": "{% filter escapejs %}{% t 'daily wage {wage} ÷ {hours}' %}{% endfilter %}", "workers": "{% filter escapejs %}{% t 'Wages of {n} workers' %}{% endfilter %}", "less": "{% filter escapejs %}{% t '{amount} less each = {h} less work ({worked} paid)' %}{% endfilter %}", "more": "{% filter escapejs %}{% t '{amount} more each = {h} more' %}{% endfilter %}", "same": "{% filter escapejs %}{% t 'full wage' %}{% endfilter %}", "rest": "{% filter escapejs %}{% t 'rest of the workers, full wage' %}{% endfilter %}", "restLine": "{% filter escapejs %}{% t 'Rest: {n} workers at the wage per worker ({wage})' %}{% endfilter %}", "tooMany": "{% filter escapejs %}{% t 'The wage lines have {used} workers but the entry has only {n}.' %}{% endfilter %}", "full": "{% filter escapejs %}{% t 'Full wage for all ({n} × {wage})' %}{% endfilter %}", "cut": "{% filter escapejs %}{% t 'Less for leaving early' %}{% endfilter %}", "extra": "{% filter escapejs %}{% t 'Extra over the full wage' %}{% endfilter %}", "hoursCut": "{% filter escapejs %}{% t '= {h} of work in all' %}{% endfilter %}"}</script>
 <script id="form-text" type="application/json">{"addNew": "{% filter escapejs %}{% t '+ Add new…' %}{% endfilter %}", "history": "{% filter escapejs %}{% t 'From wage history: {from} to {to}' %}{% endfilter %}", "now": "{% filter escapejs %}{% t 'now' %}{% endfilter %}", "nohist": "{% filter escapejs %}{% t 'Job type default (no wage period covers this date)' %}{% endfilter %}", "fromList": "{% filter escapejs %}{% t '{cost} per {unit} from the list' %}{% endfilter %}", "currency": "{{ CURRENCY|escapejs }}", "hpNone": "{% filter escapejs %}{% t 'Nobody did this job on this date: add the Daily Labour Count or Work Details for it.' %}{% endfilter %}", "hpPick": "{% filter escapejs %}{% t 'Choose the date, product and job, and enter the quantity.' %}{% endfilter %}", "hpNoJob": "{% filter escapejs %}{% t 'This product has no picking job: choose the job.' %}{% endfilter %}", "hpOt": "{% filter escapejs %}{% t '{n} people did OT' %}{% endfilter %}", "hpOthers": "{% filter escapejs %}{% t 'includes {qty} from other harvests of this day' %}{% endfilter %}", "hpAvgOt": "{% filter escapejs %}{% t 'average {h} OT hours' %}{% endfilter %}", "meSearch": "{% filter escapejs %}{% t 'Search employees…' %}{% endfilter %}", "meCount": "{% filter escapejs %}{% t '{n} selected' %}{% endfilter %}", "meAll": "{% filter escapejs %}{% t 'Select shown' %}{% endfilter %}", "meNone": "{% filter escapejs %}{% t 'Clear' %}{% endfilter %}", "meMany": "{% filter escapejs %}{% t '{n} employees selected: one entry is saved for each, with their own work type, wage and OT rate for the date. Only the date and block can be changed; to change a wage, select just one employee.' %}{% endfilter %}", "meLabel": "{% filter escapejs %}{% t 'Employees (select one or more)' %}{% endfilter %}"}</script>
 {% endblock %}
 {% block scripts %}
@@ -369,7 +390,8 @@
     el.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
-  // wage / OT rate from the work type, for the entry date
+  // wage / OT rate from the work type, for the entry date (rateNow: the rate in use, with its working time)
+  let rateNow = null;
   if (data.job && $("job_type")) {
     const job = $("job_type"), date = $("date"), emp = $("employee"), block = $("block");
     const empInfo = () => (emp && data.job.employees[emp.value]) || {};
@@ -387,21 +409,23 @@
         for (const x of j.history) {
           if (x.from <= onDate && (!x.to || x.to >= onDate) && fits(x, work) && (!r || score(x) > score(r))) r = x;
         }
-        if (r) return { wage: r.wage, ot: Number(r.ot) ? r.ot : j.ot,
+        if (r) return { wage: r.wage, ot: Number(r.ot) ? r.ot : j.ot, hours: r.hours, start: r.start, end: r.end, brk: r.brk,
                         note: fill(text.history, { from: fmtDate(r.from), to: r.to ? fmtDate(r.to) : text.now }) };
       }
-      return { wage: j.wage, ot: j.ot, note: text.nohist };
+      return { wage: j.wage, ot: j.ot, hours: "", note: text.nohist };
     };
     const toId = (el) => (el && el.value ? Number(el.value) : null);
     const apply = (onlyEmpty) => {
       const work = { count: !!data.job.is_count, emp: data.job.is_count ? null : toId(emp),
                      type: empInfo().type || null, block: toId(block) };
       const r = rateFor(job.value, date && window.pmsDate ? window.pmsDate.toISO(date.value) || null : null, work);
-      if (!r) return;
+      rateNow = r;
+      if (!r) { form.dispatchEvent(new Event("change")); return; }
       for (const [field, key] of Object.entries(data.job.fields)) {
         const el = $(field);
         if (el && (!onlyEmpty || isEmpty(el))) setValue(el, r[key], r.note);
       }
+      form.dispatchEvent(new Event("change"));  // the cost of 1 hour follows the rate's working time
     };
     if (emp) emp.addEventListener("change", () => {
       const info = empInfo();
@@ -670,8 +694,7 @@
   const money = (x) => text.currency + " " + fmt.format(x);
   function calc() {
     if (document.querySelector('[data-calc="wages"]')) {
-      const workers = v("male_workers") + v("female_workers") || v("workers_count"); // same rule as saving
-      const wages = workers * v("wage_per_worker");
+      const wages = labourWages();  // workers on wage lines + the rest at the wage per worker (as saved)
       const otHours = v("ot_morning_workers") * v("ot_morning_hours") + v("ot_evening_workers") * v("ot_evening_hours");
       const otAmt = otHours * v("ot_rate_per_hour");
       out("wages", money(wages)); out("othours", fmt.format(otHours) + " h"); out("otamt", money(otAmt)); out("total", money(wages + otAmt));
@@ -688,6 +711,127 @@
       out("input", money(input)); out("labour", money(labour)); out("total", money(input + labour));
     }
   }
+  // ---- what 1 hour of work costs: the daily wage / the working hours (wage rate: work starts - ends, less
+  // the break; without them App Settings > Hours in a full working day). Daily Labour Count: wage lines for
+  // workers paid a different wage (e.g. left early), and the detailed calculation on the right.
+  const PT = JSON.parse((document.getElementById("pay-text") || {}).textContent || "{}");
+  const hfmt = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
+  const hrs = (x) => fill(PT.h || "{n} h", { n: hfmt.format(x) });
+  const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const dayHours = () => parseFloat(data.day_hours) || 8;
+  function hourHint(el, html) {
+    if (!el) return;
+    const box = el.closest("div");
+    let h = box.querySelector(".hour-hint");
+    if (!h) { h = document.createElement("div"); h.className = "form-text hour-hint"; box.appendChild(h); }
+    h.innerHTML = html;
+  }
+  const clock = (t) => {  // "07:30" -> minutes and "7:30 AM"
+    const m = /^(\d{1,2}):(\d{2})/.exec(t || "");
+    if (!m) return null;
+    const hh = Number(m[1]), mm = Number(m[2]);
+    return { min: hh * 60 + mm, text: ((hh + 11) % 12 + 1) + ":" + m[2] + (hh < 12 ? " AM" : " PM") };
+  };
+  // wage rate form: working time and the cost of 1 hour under "Daily wage"
+  function wageRateHint() {
+    const rate = $("rate"), a = clock(($("work_start") || {}).value), b = clock(($("work_end") || {}).value);
+    if (!rate || !$("work_start")) return;
+    const wage = v("rate"), brk = v("break_minutes");
+    if (a && b && b.min - a.min - brk > 0) {
+      const span = b.min - a.min, hours = (span - brk) / 60;
+      hourHint(rate, esc(fill(PT.time, { start: a.text, end: b.text, span: hrs(span / 60), brk: hfmt.format(brk), hours: hrs(hours) })) +
+        "<br><strong>" + esc(fill(PT.hour, { wage: money(wage), hours: hrs(hours), cost: money(wage / hours) })) + "</strong>");
+    } else {
+      hourHint(rate, esc(PT.noTimes) + "<br>" + esc(fill(PT.hour, { wage: money(wage), hours: hrs(dayHours()), cost: money(wage / dayHours()) })) +
+        " (" + esc(PT.settings) + ")");
+    }
+  }
+  // Daily Labour Count: wage lines
+  const payRows = document.getElementById("payRows");
+  const payLines = () => Array.from(document.querySelectorAll("#payRows .pay-row")).filter((r) => !r.hidden).map((r) => ({
+    row: r, workers: parseFloat(r.querySelector('[name$="-workers"]').value) || 0, wage: parseFloat(r.querySelector('[name$="-wage"]').value) || 0,
+  }));
+  const addPay = document.getElementById("addPayLine");
+  if (addPay) {
+    addPay.addEventListener("click", () => {
+      const total = document.getElementById("id_pay-TOTAL_FORMS"), i = Number(total.value);
+      payRows.insertAdjacentHTML("beforeend", document.getElementById("payTemplate").innerHTML.replace(/__prefix__/g, String(i)));
+      total.value = i + 1;
+      const first = document.getElementById(`id_pay-${i}-workers`);
+      if (first) { first.value = ""; first.focus(); }
+      const w = document.getElementById(`id_pay-${i}-wage`);
+      if (w) w.value = "";
+      calc();
+    });
+    payRows.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-pay-remove]"); if (!b) return;
+      const row = b.closest(".pay-row"), del = row.querySelector('[name$="-DELETE"]');
+      if (del) del.checked = true;
+      row.hidden = true;
+      calc();
+    });
+  }
+  function labourWages() {
+    const both = v("male_workers") + v("female_workers"), totalBox = $("workers_count");
+    if (both && totalBox && document.activeElement !== totalBox) totalBox.value = both;  // filled as you type
+    const workers = both || v("workers_count");  // same rule as saving
+    const wage = v("wage_per_worker"), r = rateNow || {};
+    const hours = parseFloat(r.hours) || dayHours(), perHour = hours ? wage / hours : 0;
+    // working time and 1 hour
+    if (r.start && r.end) {
+      out("hours", hrs(hours));
+      out("hoursnote", fill(PT.span, { start: r.start, end: r.end, brk: hfmt.format(Number(r.brk) || 0) }));
+    } else {
+      out("hours", hrs(hours)); out("hoursnote", PT.settings);
+    }
+    out("perhour", perHour ? money(perHour) : "–");
+    out("perhournote", fill(PT.calc, { wage: money(wage), hours: hrs(hours) }));
+    hourHint($("wage_per_worker"), esc(fill(PT.hour, { wage: money(wage), hours: hrs(hours), cost: money(perHour) })));
+    // the lines, then the rest at the wage per worker
+    const lines = payLines();
+    let used = 0, total = 0, html = "";
+    const lineHtml = (n, w, note) => {
+      const amt = Math.round(n * w * 100) / 100;
+      total += amt;
+      return `<div class="calc-line"><div class="d-flex justify-content-between gap-2"><span>${esc(hfmt.format(n))} × ${esc(money(w))}</span>` +
+        `<strong class="text-nowrap">${esc(money(amt))}</strong></div>${note ? `<div class="text-muted calc-sub">${esc(note)}</div>` : ""}</div>`;
+    };
+    const diff = (w) => {
+      if (!wage || !perHour || w === wage) return "";
+      const d = wage - w, h = Math.abs(d) / perHour;
+      return fill(d > 0 ? PT.less : PT.more, { amount: money(Math.abs(d)), h: hrs(h), worked: hrs(w / perHour) });
+    };
+    lines.forEach((x) => {
+      if (!x.workers) { x.row.querySelector("[data-pay-hint]").textContent = ""; return; }
+      used += x.workers;
+      const note = diff(x.wage);
+      x.row.querySelector("[data-pay-hint]").textContent = x.wage ? note || PT.same : "";
+      html += lineHtml(x.workers, x.wage, note);
+    });
+    const rest = workers - used;
+    if (rest > 0 || !lines.some((x) => x.workers)) html += lineHtml(Math.max(rest, 0), wage, lines.some((x) => x.workers) ? PT.rest : "");
+    const cell = document.querySelector('[data-calc="lines"]');
+    if (cell) cell.innerHTML = `<div class="text-muted mb-1">${esc(fill(PT.workers, { n: hfmt.format(workers) }))}</div>` + html;
+    const restBox = document.getElementById("payRest");
+    if (restBox) {
+      restBox.className = "small pay-rest" + (rest < 0 ? " text-danger fw-semibold" : " text-muted");
+      restBox.textContent = !lines.some((x) => x.workers) ? "" : rest < 0
+        ? fill(PT.tooMany, { used: hfmt.format(used), n: hfmt.format(workers) })
+        : fill(PT.restLine, { n: hfmt.format(rest), wage: money(wage) });
+    }
+    // how much less than a full wage for everybody
+    const less = document.querySelector('[data-calc="less"]'), full = workers * wage;
+    if (less) {
+      less.hidden = !(lines.some((x) => x.workers) && wage && Math.abs(full - total) >= 0.005);
+      less.innerHTML = `<div class="d-flex justify-content-between gap-2"><span class="text-muted">${esc(fill(PT.full, { n: hfmt.format(workers), wage: money(wage) }))}</span><span class="text-nowrap">${esc(money(full))}</span></div>` +
+        `<div class="d-flex justify-content-between gap-2"><span class="text-muted">${esc(full > total ? PT.cut : PT.extra)}</span><strong class="text-nowrap ${full > total ? "text-danger" : "text-success"}">${full > total ? "− " : "+ "}${esc(money(Math.abs(full - total)))}</strong></div>` +
+        (perHour ? `<div class="text-muted calc-sub">${esc(fill(PT.hoursCut, { h: hrs(Math.abs(full - total) / perHour) }))}</div>` : "");
+    }
+    return total;
+  }
+  form.addEventListener("input", wageRateHint);
+  form.addEventListener("change", wageRateHint);
+  wageRateHint();
   form.addEventListener("input", calc);
   form.addEventListener("change", calc);
   calc();

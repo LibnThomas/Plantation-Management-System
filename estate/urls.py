@@ -14,6 +14,7 @@ urlpatterns = [
     path("employees/<int:pk>/profile/", views.employee_profile, name="employee_profile"),
     path("lists/", views.lookup_index, name="lookups"),
     path("harvests/people/", views.harvest_people, name="harvest_people"),
+    path("processing/harvest/", views.processing_stock, name="processing_stock"),
     path("<slug:slug>/", views.crud_list, name="list"),
     path("<slug:slug>/add/", views.crud_form, name="create"),
     path("<slug:slug>/export/", views.crud_export_csv, name="export"),
