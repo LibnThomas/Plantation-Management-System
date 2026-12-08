@@ -11,3 +11,4 @@ static/app/*.apk
 Claude outputs/
 database.local.json
 backups/
+plantation_db.dump
