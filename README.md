@@ -160,6 +160,7 @@ when the app starts, the `.env` database is used and the tab says why.
 | Setting | Default | Meaning |
 |---|---|---|
 | `TIME_ZONE` | Asia/Kolkata | |
+| `SESSION_COOKIE_NAME`, `CSRF_COOKIE_NAME` | pms_sessionid, pms_csrftoken | login / form cookie names, so they don't clash with other sites on the same domain (e.g. several subdomains behind one tunnel) |
 | `ESTATE_NAME`, `CURRENCY_SYMBOL`, `FINANCIAL_YEAR_START_MONTH`, `CROP_SEASON_START_MONTH`, `EMPLOYEE_CODE_PREFIX`, `BATCH_NO_PREFIX` | My Cardamom Estate, ₹, 4, 8, EMP, PB | **starting values only** – copied into App Settings by the first `migrate`; change them in App Settings afterwards |
 | `MASTER_USERNAME`, `MASTER_PASSWORD` | master, random | the master login made by the first `migrate` |
 | `RENEWAL_SECRET` | – | secret for renewal codes: the **same** value on your system and every client's |

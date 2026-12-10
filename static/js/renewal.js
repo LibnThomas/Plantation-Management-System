@@ -18,7 +18,7 @@
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fill = (text, vals) => String(text || "").replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m));
   const csrf = () => (document.querySelector("[name=csrfmiddlewaretoken]") || {}).value ||
-    (document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/) || [])[1] || "";
+    (document.cookie.match(/(?:^|;\s*)pms_csrftoken=([^;]+)/) || [])[1] || ""; // CSRF_COOKIE_NAME
   let open = null;
 
   function show(opts) {

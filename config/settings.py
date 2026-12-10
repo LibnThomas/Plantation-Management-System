@@ -185,7 +185,7 @@ SUBSCRIPTION_GRACE_DAYS = int(env("SUBSCRIPTION_GRACE_DAYS", "15"))
 RENEWAL_SECRET = env("RENEWAL_SECRET", "")
 # who to contact for a renewal (shown to the estate's administrators)
 SUPPORT_CONTACT = env("SUPPORT_CONTACT", env("LICENCE_SUPPORT_CONTACT", "Mentors Soft Tech"))
-PWA_VERSION = "32"  # raise to make installed apps fetch new styles / scripts
+PWA_VERSION = "33"  # raise to make installed apps fetch new styles / scripts
 # "Add new" pop-ups show the app's own forms in a frame; other sites still can't frame the app
 X_FRAME_OPTIONS = "SAMEORIGIN"
 
@@ -235,6 +235,12 @@ BACKUP_DIR = env("BACKUP_DIR", "") or str(BASE_DIR / "backups")
 PG_BIN_DIR = env("PG_BIN_DIR", "")
 # Make the monthly / yearly backup automatically while the app is running (not in tests / the phone app)
 BACKUP_AUTO = env_bool("BACKUP_AUTO", True) and "test" not in sys.argv[1:2] and not MOBILE_APP
+
+# Login / form cookies. Own names so they don't clash with other sites on the same domain (e.g. several
+# subdomains behind one Cloudflare tunnel, like the Press Management System's press_sessionid).
+# Changing a name logs everybody out once.
+SESSION_COOKIE_NAME = env("SESSION_COOKIE_NAME") or "pms_sessionid"
+CSRF_COOKIE_NAME = env("CSRF_COOKIE_NAME") or "pms_csrftoken"
 
 if not DEBUG:
     SESSION_COOKIE_SECURE = env_bool("SECURE_COOKIES", SECURE_COOKIES_DEFAULT)
