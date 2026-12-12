@@ -512,3 +512,5 @@ html.app-kb body { padding-bottom: var(--kb, 0px); }
 .harvest-pick { border: 1px dashed #cfd9d3; border-radius: .75rem; padding: .75rem .9rem; background: #fbfcfb; }
 .hp-table tr.hp-balance td { background: #fff8e1; }
 .hp-table thead th { font-size: .78rem; color: #6c757d; font-weight: 600; }
+
+.table-data tfoot .total-more { margin-top: .15rem; }

@@ -54,6 +54,7 @@ from .operations import (  # noqa: F401
     Sale,
     SaleReceipt,
     SavedReport,
+    parse_weighings,
     processed_quantities,
     unprocessed_harvest,
 )

@@ -1,4 +1,5 @@
-from decimal import Decimal
+import re
+from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -22,6 +23,26 @@ from .lookups import (
 from .masters import LINE_BASES, AgriInput, Block, JobType, Product, dosage_text
 
 MIX_TYPES = [("water", "Mixed in water"), ("dry", "Dry mix (no water)")]
+
+_WEIGHING_SPLIT = re.compile(r"[\s;+]+")  # not commas: "1,500" is shown as a mistake, not 1 and 500
+
+
+def parse_weighings(text):
+    """Harvest weighed at different times: '150\\n140\\n20' -> ([150, 140, 20], []). One weight on each line
+    (spaces or + between them also work); the second list has what is not a number."""
+    values, bad = [], []
+    for part in _WEIGHING_SPLIT.split(text or ""):
+        if not part:
+            continue
+        try:
+            value = Decimal(part)
+        except InvalidOperation:
+            value = None
+        if value is None or not value.is_finite() or value < 0:
+            bad.append(part)
+        else:
+            values.append(value)
+    return values, bad
 
 
 class FieldOperation(TimeStampedModel):
@@ -359,6 +380,12 @@ class Harvest(RefreshHarvests, TimeStampedModel):
     block = models.ForeignKey(Block, verbose_name="Block / Plot", null=True, blank=True, on_delete=models.SET_NULL)
     harvest_round = models.CharField("Harvest round", max_length=30, blank=True, help_text="e.g. Round 3")
     quantity = qty_field("Quantity (raw)", help_text="Total harvested")
+    weighings = models.TextField(
+        "Weighings",
+        blank=True,
+        help_text="Weighed at different times? Enter each weight on its own line and save as you go. "
+        "When all are in, press Calculate total: the total goes into Quantity (raw).",
+    )
     quality_notes = models.CharField("Quality / Condition", max_length=120, blank=True)
     remarks = models.TextField("Comments", blank=True)
     # --- worked out automatically (same date and job) ---
@@ -387,6 +414,18 @@ class Harvest(RefreshHarvests, TimeStampedModel):
 
     def __str__(self):
         return f"{self.date:%d/%m/%y} - {self.product} - {self.quantity}"
+
+    @property
+    def weighings_total(self):
+        return sum(parse_weighings(self.weighings)[0], Decimal(0))
+
+    def clean(self):
+        super().clean()
+        values, bad = parse_weighings(self.weighings)
+        if bad:
+            raise ValidationError({"weighings": ui("Not a number: {value}", value=", ".join(bad[:5]))})
+        if values and not self.quantity:  # saved before Calculate total: the weighings so far
+            self.quantity = sum(values, Decimal(0))
 
     def save(self, *args, **kwargs):
         if not self.job_type_id and self.product_id:

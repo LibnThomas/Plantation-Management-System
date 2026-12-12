@@ -113,6 +113,8 @@ class StyledModelForm(forms.ModelForm):
                 if first:
                     self.initial[name] = first.pk
         style_fields(self.fields)
+        if model is m.Harvest and "weighings" in self.fields:  # one weight on each line: room for several
+            self.fields["weighings"].widget.attrs.update(rows=7, placeholder="150\n140\n20", spellcheck="false")
 
 
 class TimeInput(forms.TimeInput):

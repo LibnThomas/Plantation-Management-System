@@ -158,7 +158,9 @@
     const data = rows.map((r, idx) => {
       const texts = Array.from(r.cells).map(cellText);
       const all = norm(texts.filter((_, i) => !skip[i]).join(" "));
-      return { row: r, idx, texts, low: texts.map(norm), all, plain: all.replace(/,/g, ""), nums: texts.map(toNumber) };
+      // a cell with more than its number (e.g. workers with "7 × 940.00" lines) gives the number in data-value
+      const nums = texts.map((t, i) => toNumber(r.cells[i] && r.cells[i].dataset.value !== undefined ? r.cells[i].dataset.value : t));
+      return { row: r, idx, texts, low: texts.map(norm), all, plain: all.replace(/,/g, ""), nums };
     });
 
     // toolbar

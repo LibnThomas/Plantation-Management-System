@@ -7,6 +7,7 @@ Report Builder data sources. Adding a module = a model + one ModuleConfig.
 
 from dataclasses import dataclass, field
 
+from . import cells
 from . import models as m
 
 
@@ -42,6 +43,13 @@ class ModuleConfig:
     staff_edit: bool = False
     # False: records are only created from elsewhere (salary paid: from the payroll's edit page)
     can_add: bool = True
+    # related rows the list reads for each record (e.g. the Daily Labour Count's wage lines)
+    prefetch: tuple = ()
+    # a list column shown another way than its plain value (also in the PDF), with its own total-row cell:
+    # {field: (function(record, plain) -> cell, function(filtered queryset, plain) -> total cell)}
+    cell_funcs: dict = field(default_factory=dict)
+    # CSV: extra columns after the record's fields: [(label, function(record) -> text)]
+    csv_extra: list = field(default_factory=list)
 
     def can_edit(self, user):
         return user.is_staff or not self.staff_edit
@@ -135,7 +143,6 @@ MODULES = [
             "job_type",
             "block",
             "workers_count",
-            "wage_per_worker",
             "total_wages",
             "ot_morning_workers",
             "ot_morning_hours",
@@ -157,6 +164,10 @@ MODULES = [
             "total_cost",
         ],
         job_defaults={"wage_per_worker": "wage", "ot_rate_per_hour": "ot"},
+        # workers with how they were paid below (7 × 940.00, 17 × 860.00), like Generate Payroll
+        prefetch=("pay_lines",),
+        cell_funcs={"workers_count": (cells.labour_workers, cells.labour_workers_total)},
+        csv_extra=[("Workers × wage", cells.labour_workers_text)],
         help_text="Day labourers who are not registered, entered only as a count (e.g. 10 cardamom pickers "
         "today) with their wage and morning / evening overtime. Workers paid a different wage that day (e.g. "
         "left an hour early) go on a wage line. Generate Payroll pays them per gang leader. "

@@ -69,6 +69,7 @@
                 </div>
                 <div class="form-text">{% t "Calculated by Generate Payroll. Re-generate to change it." %}</div>
               </div>
+            {% elif field.name == 'weighings' and cfg.slug == 'harvests' %}{% include "estate/_weighings.html" %}
             {% elif field.field.widget.input_type == 'checkbox' %}
               <div class="col-12 col-md-6 d-flex align-items-end">
                 <div class="form-check form-switch">{{ field }} <label class="form-check-label" for="{{ field.id_for_label }}">{{ field.label }}</label></div>

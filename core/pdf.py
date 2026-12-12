@@ -158,7 +158,10 @@ def _pdf_class():
 
         # ------------------------------------------------------------------
         def _lines(self, text, width):
-            """Text wrapped to a column width (most cells fit on one line: checked cheaply first)."""
+            """Text wrapped to a column width (most cells fit on one line: checked cheaply first).
+            A cell with several lines (e.g. "24\n7 × 940.00\n17 × 860.00") keeps them."""
+            if text and "\n" in text:
+                return [line for part in text.split("\n") for line in self._lines(part, width)]
             if not text or self.get_string_width(text) <= width:
                 return [text]
             try:
@@ -200,7 +203,8 @@ def _pdf_class():
             usable = self.w - self.l_margin - self.r_margin
             # width ~ longest text in the column (capped), scaled to the page
             sample = [headers, *rows[:200], *([totals] if totals else [])]
-            lengths = [min(max(max(len(r[i]) for r in sample), 4), 38) for i in range(len(headers))]
+            longest = [max(len(x) for r in sample for x in r[i].split("\n")) for i in range(len(headers))]
+            lengths = [min(max(n, 4), 38) for n in longest]
             widths = [usable * n / sum(lengths) for n in lengths]
             cell_margin, self.c_margin = self.c_margin, 0  # cells are padded by _row
             align = ["R" if n else "L" for n in numeric]

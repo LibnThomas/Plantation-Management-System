@@ -1,0 +1,78 @@
+{% load core_tags %}<div class="col-12 col-md-6 col-lg-4" id="weighBox">
+  <label class="form-label small fw-semibold mb-1" for="{{ field.id_for_label }}"><i class="bi bi-calculator text-primary"></i> {{ field.label }}</label>
+  {{ field }}
+  <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+    <button type="button" class="btn btn-sm btn-primary" data-w="calc"><i class="bi bi-calculator"></i> {% t "Calculate total" %}</button>
+    <span class="small fw-semibold" data-w="sum"></span>
+  </div>
+  <div class="small mt-1" data-w="note" hidden></div>
+  {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+  {% for e in field.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+</div>
+<script id="weigh-text" type="application/json">{"sum": "{% filter escapejs %}{% t '{n} weighings · total {total}' %}{% endfilter %}", "one": "{% filter escapejs %}{% t '1 weighing · total {total}' %}{% endfilter %}", "bad": "{% filter escapejs %}{% t 'Not a number: {value}' %}{% endfilter %}", "differs": "{% filter escapejs %}{% t 'Quantity (raw) is {qty}, the weighings add up to {total}. Press Calculate total to use it.' %}{% endfilter %}", "done": "{% filter escapejs %}{% t 'Quantity (raw) is the total of the weighings.' %}{% endfilter %}"}</script>
+<script>
+// Harvest weighed at different times: one weight on each line; Calculate total puts the sum in Quantity (raw)
+document.addEventListener("DOMContentLoaded", function () {
+  "use strict";
+  const box = document.getElementById("weighBox");
+  const area = box && box.querySelector("textarea");
+  const qty = document.getElementById("id_quantity");
+  if (!area || !qty) return;
+  const T = JSON.parse(document.getElementById("weigh-text").textContent);
+  const w = (k) => box.querySelector(`[data-w="${k}"]`);
+  const fill = (t, v) => String(t).replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
+  const nf = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 });
+  function parse() {
+    const values = [], bad = [];
+    area.value.split(/[\s;+]+/).forEach((p) => {
+      if (!p) return;
+      const v = /^\d*\.?\d+$|^\d+\.$/.test(p) ? parseFloat(p) : NaN;
+      if (Number.isFinite(v)) values.push(v); else bad.push(p);
+    });
+    // added in thousandths, so 0.1 + 0.2 stays 0.3
+    const total = values.reduce((s, v) => s + Math.round(v * 1000), 0) / 1000;
+    return { values, bad, total };
+  }
+  function update() {
+    const { values, bad, total } = parse();
+    w("sum").textContent = values.length ? fill(values.length === 1 ? T.one : T.sum, { n: values.length, total: nf.format(total) }) : "";
+    const note = w("note");
+    const now = parseFloat(qty.value) || 0;
+    if (bad.length) {
+      note.className = "small mt-1 text-danger";
+      note.textContent = fill(T.bad, { value: bad.slice(0, 5).join(", ") });
+    } else if (values.length && Math.abs(now - total) > 0.0005) {
+      note.className = "small mt-1 text-warning-emphasis";
+      note.textContent = fill(T.differs, { qty: nf.format(now), total: nf.format(total) });
+    } else if (values.length) {
+      note.className = "small mt-1 text-success";
+      note.textContent = T.done;
+    } else {
+      note.textContent = "";
+    }
+    note.hidden = !note.textContent;
+  }
+  function put(total) {
+    qty.value = String(total);
+    // the live harvest figures follow the new quantity
+    qty.dispatchEvent(new Event("input", { bubbles: true }));
+    qty.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  w("calc").addEventListener("click", () => {
+    const { values, bad, total } = parse();
+    if (bad.length || !values.length) { update(); area.focus(); return; }
+    put(total);
+    update();
+    qty.classList.add("is-valid");
+    setTimeout(() => qty.classList.remove("is-valid"), 1500);
+  });
+  area.addEventListener("input", update);
+  qty.addEventListener("input", update);
+  // saved before Calculate total with no quantity yet: the weighings so far (the server does the same)
+  area.form.addEventListener("submit", () => {
+    const { values, bad, total } = parse();
+    if (values.length && !bad.length && !(parseFloat(qty.value) > 0)) put(total);
+  });
+  update();
+});
+</script>

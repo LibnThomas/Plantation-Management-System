@@ -1390,11 +1390,87 @@ class WorkingTimeAndWageLineTests(TestCase):
         pay.refresh_from_db()
         self.assertEqual((pay.basic_amount, pay.gross_amount), (D("21200.00"), D("21300.00")))
 
+    def test_list_shows_how_the_workers_were_paid(self):
+        # 24 workers: 17 left early (860), the other 7 at 940; another day 10 workers: 2 at 865, 8 at 940
+        self.post(**{"pay-TOTAL_FORMS": "1", "pay-0-workers": "17", "pay-0-wage": "860"})
+        self.post(
+            **{
+                "date": "09/12/26",
+                "male_workers": "6",
+                "female_workers": "4",
+                "pay-TOTAL_FORMS": "1",
+                "pay-0-workers": "2",
+                "pay-0-wage": "865",
+            }
+        )
+        self.assertEqual(m.GroupWorkEntry.objects.count(), 2)
+        page = self.client.get("/m/group-work/")
+        html = page.content.decode()
+        self.assertNotContains(page, "Wage per worker")  # shown as the lines below the workers instead
+        cell = html[html.index('data-value="24') :]
+        cell = cell[: cell.index("</td>")]
+        # the usual wage first, then the workers paid a different wage
+        self.assertLess(cell.index("7 × 940.00"), cell.index("17 × 860.00"))
+        self.assertIn("8 × 940.00", html)
+        self.assertIn("2 × 865.00", html)
+        # the total row: 34 workers, per wage
+        foot = html[html.index("<tfoot>") :]
+        self.assertIn(">34<", foot.replace(" ", ""))
+        lines = [x for x in ("15 × 940.00", "17 × 860.00", "2 × 865.00") if x in foot]
+        self.assertEqual(lines, ["15 × 940.00", "17 × 860.00", "2 × 865.00"])
+        self.assertLess(foot.index("15 × 940.00"), foot.index("17 × 860.00"))
+        self.assertLess(foot.index("17 × 860.00"), foot.index("2 × 865.00"))
+        self.assertIn("Picking", foot)
+        # CSV: one more column; PDF still works
+        csv_text = b"".join(self.client.get("/m/group-work/export/").streaming_content).decode()
+        self.assertIn("Workers × wage", csv_text)
+        self.assertIn("7 × 940.00; 17 × 860.00", csv_text)
+        pdf = self.client.get("/m/group-work/pdf/")
+        self.assertEqual(pdf.status_code, 200)
+
     def test_more_workers_on_lines_than_in_the_entry(self):
         resp = self.post(**{"pay-TOTAL_FORMS": "1", "pay-0-workers": "30", "pay-0-wage": "860"})
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "The wage lines have 30")
         self.assertFalse(m.GroupWorkEntry.objects.exists())
+
+
+class HarvestWeighingTests(TestCase):
+    """Harvest weighed at different times: one weight on each line, Calculate total -> Quantity (raw)."""
+
+    def setUp(self):
+        self.admin = get_user_model().objects.create_superuser("admin", "admin@example.com", "pw")
+        self.client.force_login(self.admin)
+        self.prod = m.Product.objects.create(name="Test weigh crop")
+
+    def post(self, url="/m/harvests/add/", **extra):
+        return self.client.post(url, {"date": "11/12/26", "product": self.prod.pk, "quantity": "0", **extra})
+
+    def test_parse(self):
+        self.assertEqual(m.parse_weighings("150\n140\n\n20\n 36 \n200"), ([150, 140, 20, 36, 200], []))
+        self.assertEqual(m.parse_weighings("12.5 + 7.5; 3"), ([D("12.5"), D("7.5"), 3], []))
+        self.assertEqual(m.parse_weighings("150\nabc\n1,500\n-4"), ([150], ["abc", "1,500", "-4"]))
+
+    def test_saved_as_you_go_then_the_total(self):
+        page = self.client.get("/m/harvests/add/")
+        self.assertContains(page, 'id="weighBox"')
+        self.assertContains(page, "Calculate total")
+        # saved before Calculate total, no quantity yet: the weighings so far
+        self.assertEqual(self.post(weighings="150\n140").status_code, 302)
+        h = m.Harvest.objects.get()
+        self.assertEqual((h.quantity, h.weighings_total), (D(290), D(290)))
+        # more weighings later; the quantity typed (or calculated in the page) is kept as it is
+        url = f"/m/harvests/{h.pk}/edit/"
+        self.assertEqual(self.post(url, quantity="546", weighings="150\n140\n20\n36\n200").status_code, 302)
+        h.refresh_from_db()
+        self.assertEqual((h.quantity, h.weighings_total), (D(546), D(546)))
+        self.assertContains(self.client.get(url), "150\n140\n20\n36\n200")
+
+    def test_not_a_number(self):
+        resp = self.post(weighings="150\nabc")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Not a number: abc")
+        self.assertFalse(m.Harvest.objects.exists())
 
 
 class ProcessingHarvestTests(TestCase):

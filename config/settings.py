@@ -185,7 +185,7 @@ SUBSCRIPTION_GRACE_DAYS = int(env("SUBSCRIPTION_GRACE_DAYS", "15"))
 RENEWAL_SECRET = env("RENEWAL_SECRET", "")
 # who to contact for a renewal (shown to the estate's administrators)
 SUPPORT_CONTACT = env("SUPPORT_CONTACT", env("LICENCE_SUPPORT_CONTACT", "Mentors Soft Tech"))
-PWA_VERSION = "33"  # raise to make installed apps fetch new styles / scripts
+PWA_VERSION = "34"  # raise to make installed apps fetch new styles / scripts
 # "Add new" pop-ups show the app's own forms in a frame; other sites still can't frame the app
 X_FRAME_OPTIONS = "SAMEORIGIN"
 

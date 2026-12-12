@@ -141,7 +141,14 @@ def base_queryset(cfg):
     fields = [cfg.model._meta.get_field(f) for f in cfg.list_fields]
     qs = with_related(cfg.model, [f.name for f in fields if f.is_relation and not f.many_to_many])
     many = [f.name for f in fields if f.many_to_many]  # e.g. a payroll's plots: one extra query per page
+    many += list(cfg.prefetch)
     return qs.prefetch_related(*many) if many else qs
+
+
+def list_cell(cfg, obj, name, plain=False):
+    """A list / PDF cell: the field's value, or as the module shows it (registry cell_funcs)."""
+    funcs = cfg.cell_funcs.get(name)
+    return funcs[0](obj, plain) if funcs else cell_value(obj, name, plain)
 
 
 def totals_for(cfg, qs):
@@ -195,7 +202,15 @@ def crud_list(request, slug):
     rows = [
         {
             "obj": o,
-            "cells": [(cell_value(o, c["name"]), c["numeric"]) for c in columns],
+            # (shown, numeric, value to sort / add up when the cell shows more than the number)
+            "cells": [
+                (
+                    list_cell(cfg, o, c["name"]),
+                    c["numeric"],
+                    getattr(o, c["name"]) if c["name"] in cfg.cell_funcs else None,
+                )
+                for c in columns
+            ],
             "edit_url": edit_url(o.pk),
             "delete_url": delete_url(o.pk),
         }
@@ -213,6 +228,10 @@ def crud_list(request, slug):
             "filter_widgets": filter_widgets,
             "has_totals": bool(totals),
             "total_cells": [totals.get(c["name"]) for c in columns],
+            # below a total: how it is made up (e.g. 131 × 940.00 · Cardamom Picking)
+            "total_more": [
+                cfg.cell_funcs[c["name"]][1](qs) if totals and c["name"] in cfg.cell_funcs else "" for c in columns
+            ],
             # the visible-rows subtotal works these out the same way: "top,bottom,times" per column
             "derived_cols": [
                 ",".join(
@@ -741,11 +760,12 @@ def find_duplicates(cfg, form, instance=None, limit=5):
     edit_url = _url_maker("estate:update", cfg.slug)
     return [
         {
-            "cells": [(c["label"], cell_value(o, c["name"])) for c in columns],
+            "cells": [(c["label"], list_cell(cfg, o, c["name"])) for c in columns],
             "url": edit_url(o.pk),
             "added": o.created_at,
         }
         for o in with_related(cfg.model, [f for f in cfg.duplicate_fields if cfg.model._meta.get_field(f).is_relation])
+        .prefetch_related(*cfg.prefetch)
         .filter(pk__in=qs.values("pk"))
         .order_by("-id")[:limit]
     ]
@@ -999,8 +1019,14 @@ def crud_export_csv(request, slug):
     fields = [f for f in cfg.model._meta.fields if f.name not in ("created_by", "breakdown")]
     qs, _ = apply_filters(cfg, request, with_related(cfg.model, [f.name for f in fields if f.is_relation]))
     names = [f.name for f in fields]
-    rows = ([cell_value(obj, n, plain="csv") for n in names] for obj in qs.iterator(chunk_size=500))
-    return csv_stream(f"{slug}-{timezone.localdate()}.csv", [field_label(cfg.model, n) for n in names], rows)
+    if cfg.prefetch:
+        qs = qs.prefetch_related(*cfg.prefetch)
+    rows = (
+        [cell_value(obj, n, plain="csv") for n in names] + [func(obj) for _label, func in cfg.csv_extra]
+        for obj in qs.iterator(chunk_size=500)
+    )
+    headers = [field_label(cfg.model, n) for n in names] + [ui(label) for label, _func in cfg.csv_extra]
+    return csv_stream(f"{slug}-{timezone.localdate()}.csv", headers, rows)
 
 
 @login_required
@@ -1009,11 +1035,18 @@ def crud_export_pdf(request, slug):
     qs, _ = apply_filters(cfg, request, base_queryset(cfg))
     columns = columns_for(cfg.model, cfg.list_fields)
     count = qs.count()
-    rows = [[cell_value(o, c["name"], plain="pdf") for c in columns] for o in qs[:PDF_MAX_ROWS]]
+    rows = [[list_cell(cfg, o, c["name"], plain="pdf") for c in columns] for o in qs[:PDF_MAX_ROWS]]
     totals = totals_for(cfg, qs)
     total_row = None
     if totals:
-        total_row = [num(totals[c["name"]]) if c["name"] in totals else "" for c in columns]
+        total_row = [
+            cfg.cell_funcs[c["name"]][1](qs, plain="pdf")
+            if c["name"] in cfg.cell_funcs
+            else num(totals[c["name"]])
+            if c["name"] in totals
+            else ""
+            for c in columns
+        ]
         total_row[0] = total_row[0] or ui("Total")
     pdf = new_pdf(module_title(cfg), filter_summary(request), columns=len(columns))
     pdf.data_table([c["label"] for c in columns], rows, [c["numeric"] for c in columns], total_row)

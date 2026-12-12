@@ -62,7 +62,7 @@
       <tbody>{% t 'Edit' as t_edit %}{% t 'Delete' as t_delete %}{% t 'Profile' as t_profile %}{% t 'Payslip' as t_payslip %}
       {% for r in rows %}
         <tr>
-          {% for v, isnum in r.cells %}<td{% if isnum %} class="num"{% endif %}>{{ v }}</td>{% endfor %}
+          {% for v, isnum, sv in r.cells %}<td{% if isnum %} class="num"{% endif %}{% if sv is not None %} data-value="{{ sv }}"{% endif %}>{{ v }}</td>{% endfor %}
           <td class="text-end text-nowrap no-print">
             {% if cfg.slug == 'employees' %}<a class="btn btn-sm btn-link px-1" title="{{ t_profile }}" href="{% url 'estate:employee_profile' r.obj.pk %}"><i class="bi bi-person-lines-fill"></i></a>{% endif %}
             {% if cfg.slug == 'salary-paid' %}<a class="btn btn-sm btn-link px-1" title="{% t 'Payment history' %}" href="{% url 'estate:salary_paid' r.obj.pk %}"><i class="bi bi-eye"></i></a>{% endif %}
@@ -79,7 +79,7 @@
       </tbody>
       {% if has_totals and rows %}
       <tfoot><tr>
-        {% for t in total_cells %}<td class="num">{% if forloop.first and t is None %}{% t "Total (all filtered)" %}{% elif t is not None %}{% with d=derived_cols|index:forloop.counter0 %}{% if d %}<span title="{% t 'Overall, from the totals' %}">{{ t|num }}{% if d|slice:"-3:" == "100" %} %{% endif %}</span>{% else %}{{ t|num }}{% endif %}{% endwith %}{% endif %}</td>{% endfor %}
+        {% for t in total_cells %}<td class="num">{% if forloop.first and t is None %}{% t "Total (all filtered)" %}{% elif t is not None %}{% with d=derived_cols|index:forloop.counter0 %}{% if d %}<span title="{% t 'Overall, from the totals' %}">{{ t|num }}{% if d|slice:"-3:" == "100" %} %{% endif %}</span>{% else %}{{ t|num }}{% endif %}{% endwith %}{% endif %}{% with more=total_more|index:forloop.counter0 %}{% if more %}<div class="total-more">{{ more }}</div>{% endif %}{% endwith %}</td>{% endfor %}
         <td class="no-print"></td>
       </tr></tfoot>
       {% endif %}
