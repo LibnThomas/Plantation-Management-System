@@ -60,6 +60,19 @@ def num(value):
     return indian_format(d, 2 if abs(d) >= 1 else 3)
 
 
+@register.filter
+def days(value):
+    """Days / workers without trailing zeros: 0.500 -> 0.5, 13.50 -> 13.5, 24.0 -> 24."""
+    try:
+        d = Decimal(value)
+    except (InvalidOperation, TypeError, ValueError):
+        return value
+    if d == d.to_integral():
+        return indian_format(d, 0)
+    text = indian_format(d, 3).rstrip("0")
+    return text
+
+
 # payment states (payroll 'Payment' and a payment entry's status) shown as coloured chips in lists
 STATE_BADGES = {
     "paid": "success",

@@ -357,6 +357,68 @@ class BackupTests(Base):
         )
         self.assertContains(resp, "Unknown backup file")
 
+    def test_back_up_to_this_device(self):
+        self.client.force_login(self.admin)
+        self.assertNotEqual(self.client.post("/settings/app/backups/device/").status_code, 200)
+        self.client.force_login(self.master)
+        page = self.client.get("/settings/app/?tab=backup")
+        self.assertContains(page, "Back up to this device")
+        self.assertContains(page, "Restore from a file on this device")
+        resp = self.client.post("/settings/app/backups/device/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("attachment", resp["Content-Disposition"])
+        body = b"".join(resp.streaming_content)
+        self.assertTrue(body.startswith(b"PGDMP") or body.lstrip().startswith(b"["))
+        kept = resp["X-Backup-Kept"]  # also kept on the server, as a "Back up now" backup
+        self.assertTrue(kept.startswith("manual/pms_backup_"))
+        self.assertTrue((self.dir / kept).is_file())
+        self.assertEqual(self.client.get("/settings/app/backups/device/").status_code, 405)
+
+    def test_back_up_to_this_device_when_the_server_folder_cant_be_used(self):
+        blocker = self.dir / "a-file"
+        blocker.write_text("x")
+        self.set_app(backup_dir=str(blocker / "sub"))  # no folder can be made inside a file
+        self.client.force_login(self.master)
+        resp = self.client.post("/settings/app/backups/device/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp["X-Backup-Kept"], "")
+        self.assertIn("Not%20kept%20on%20the%20server", resp["X-Backup-Warning"])
+        self.assertTrue(b"".join(resp.streaming_content))
+
+    def test_upload_a_backup_from_a_device(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.client.force_login(self.master)
+
+        def upload(name, content):
+            data = {"tab": "backup", "action": "upload", "backup_file": SimpleUploadedFile(name, content)}
+            return self.client.post("/settings/app/", data, follow=True)
+
+        resp = upload("my backup.json", b'[{"model": "estate.block", "pk": 1, "fields": {}}]')
+        self.assertContains(resp, "Uploaded as uploaded/pms_backup_")
+        self.assertContains(resp, "From a device")
+        self.assertEqual(len(list((self.dir / "uploaded").glob("pms_backup_*.json"))), 1)
+        self.assertContains(upload("notes.json", b"hello"), "not a backup file")
+        # told from the contents, not the name
+        upload("renamed.json", b"PGDMP\x01\x0e\x00")
+        self.assertEqual(len(list((self.dir / "uploaded").glob("pms_backup_*.dump"))), 1)
+
+    def test_choose_the_backup_folder(self):
+        (self.dir / "Drive").mkdir()
+        (self.dir / ".hidden").mkdir()
+        (self.dir / "file.txt").write_text("x")
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get("/settings/app/backups/folders/").status_code, 302)
+        self.client.force_login(self.master)
+        data = self.client.get("/settings/app/backups/folders/", {"path": str(self.dir)}).json()
+        self.assertEqual([f["name"] for f in data["folders"]], ["Drive"])
+        self.assertEqual(Path(data["path"]), self.dir.resolve())
+        self.assertEqual(Path(data["folders"][0]["path"]), self.dir.resolve() / "Drive")
+        self.assertTrue(data["writable"])
+        self.assertEqual(Path(data["parent"]), self.dir.resolve().parent)
+        # nothing typed: the backup folder in use
+        self.assertEqual(Path(self.client.get("/settings/app/backups/folders/").json()["path"]), self.dir.resolve())
+
 
 class BackupRestoreTests(TransactionTestCase):
     """A real restore (pg_restore replaces the tables), so the data must really be saved: not in a test

@@ -1,0 +1,34 @@
+{% load estate_tags core_tags %}<div class="mt-3">
+  <button class="btn btn-sm btn-outline-primary no-print" type="button" data-bs-toggle="collapse" data-bs-target="#payDays" aria-expanded="false" aria-controls="payDays">
+    <i class="bi bi-list-columns-reverse"></i> {% t "Detailed information" %} <i class="bi bi-chevron-down small"></i>
+  </button>
+  <div class="collapse" id="payDays"><div class="pay-days mt-2">
+    <h2 class="h6 mb-2"><i class="bi bi-calendar3 text-primary"></i> {% t "Day by day" %} <span class="text-muted fw-normal small">{{ p.period_from|date:"d/m/y" }} – {{ p.period_to|date:"d/m/y" }}</span></h2>
+    {% if day_changed %}<div class="alert alert-warning small py-2"><i class="bi bi-exclamation-triangle-fill"></i> {% t "These days come from the entries as they are now and add up to {now}, but this payroll was worked out as {made}: the entries were changed after it was made. Generate the payroll again (Re-calculate) to update it." now=day_totals.total|inr made=day_made|inr %}</div>{% endif %}
+    {% if day_rows %}
+    <div class="table-responsive"><table class="table table-sm align-middle mb-0 pay-days-table">
+      <thead><tr>
+        <th>{% t "Date" %}</th>
+        <th class="text-end">{% if p.is_labour_count %}{% t "Workers" %}{% else %}{% t "Attendance" %}{% endif %}</th>
+        <th>{% t "Pay" %}</th>
+        {% if day_has_ot %}<th class="text-end">{% t "Overtime" %}</th>{% endif %}
+        <th class="text-end">{% t "Total" %}</th>
+      </tr></thead>
+      <tbody>{% for r in day_rows %}<tr{% if not r.pieces %} class="text-muted"{% endif %}>
+        <td class="text-nowrap">{{ r.date|date:"d/m/y" }}</td>
+        <td class="text-end text-nowrap">{% if p.is_labour_count %}<strong>{{ r.workers|days }}</strong>{% else %}{{ r.status }}{% endif %}</td>
+        <td>{% for x in r.pieces %}<div class="text-nowrap">{{ x.days|days }} × {{ x.rate|inr }} = <span class="fw-semibold">{{ x.amount|inr }}</span>{% if day_show_job and x.job %} <span class="badge badge-soft">{{ x.job }}</span>{% endif %}{% if x.source == 'individual' %} <span class="badge badge-soft">{% t "Individual work details" %}</span>{% endif %}</div>{% empty %}<span>–</span>{% endfor %}</td>
+        {% if day_has_ot %}<td class="text-end text-nowrap">{% if r.ot_hours or r.ot_amount %}{{ r.ot_hours|num }} h = {{ r.ot_amount|inr }}{% else %}–{% endif %}</td>{% endif %}
+        <td class="text-end text-nowrap fw-semibold">{{ r.total|inr }}</td>
+      </tr>{% endfor %}</tbody>
+      <tfoot><tr>
+        <td class="fw-bold">{% t "Total" %}<div class="small text-muted fw-normal">{% t "{n} days" n=day_rows|length %}</div></td>
+        <td class="text-end text-nowrap fw-bold">{% if p.is_labour_count %}{{ day_totals.workers|days }}<div class="small text-muted fw-normal">{% t "man-days" %}</div>{% else %}{{ day_totals.days|days }}<div class="small text-muted fw-normal">{% t "days paid" %}</div>{% endif %}</td>
+        <td>{% for x in day_totals.lines %}<div class="text-nowrap">{{ x.days|days }} × {{ x.rate|inr }} = <span class="fw-bold">{{ x.amount|inr }}</span>{% if day_show_job and x.job %} <span class="badge badge-soft">{{ x.job }}</span>{% endif %}{% if x.source == 'individual' %} <span class="badge badge-soft">{% t "Individual work details" %}</span>{% endif %}</div>{% endfor %}</td>
+        {% if day_has_ot %}<td class="text-end text-nowrap fw-bold">{{ day_totals.ot_hours|num }} h = {{ day_totals.ot_amount|inr }}</td>{% endif %}
+        <td class="text-end text-nowrap fw-bold">{{ day_totals.total|inr }}</td>
+      </tr></tfoot>
+    </table></div>
+    {% else %}<div class="text-muted small">{% t "No entries found for this period any more." %}</div>{% endif %}
+  </div></div>
+</div>

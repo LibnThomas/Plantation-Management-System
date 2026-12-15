@@ -309,11 +309,27 @@
     <button class="btn btn-primary" name="action" value="backup_now"><i class="bi bi-database-down"></i> {% t "Back up now" %}</button></form>
 </div>
 <div class="row g-3 mb-3">
+  <div class="col-lg-6"><div class="card h-100 bk-device" id="bk-device" data-url="{% url 'core:backup_device' %}" data-ext="{% if bk.tools and bk.database == 'PostgreSQL' %}.dump{% else %}.json{% endif %}"><div class="card-body">{% csrf_token %}
+    <h6><i class="bi bi-laptop text-primary"></i> {% t "Back up to this device" %}</h6>
+    <div class="small text-muted mb-3">{% t "Save a backup of the current data on the computer, phone or tablet you are using now - also when the app runs on another computer. Choose the folder when your browser asks (some browsers, e.g. on phones, put it in Downloads)." %}</div>
+    <button type="button" class="btn btn-primary" data-bk="go"><i class="bi bi-folder-symlink"></i> <span>{% t "Back up to this device" %}</span></button>
+    <div class="small mt-2" data-bk="status" hidden></div>
+    <div class="form-text">{% t "A copy is also kept on the server, in Backup files (Back up now)." %}</div>
+  </div></div></div>
+  <div class="col-lg-6"><form method="post" enctype="multipart/form-data" class="card h-100" data-busy-form>{% csrf_token %}<input type="hidden" name="tab" value="backup"><input type="hidden" name="action" value="upload"><div class="card-body">
+    <h6><i class="bi bi-upload text-primary"></i> {% t "Restore from a file on this device" %}</h6>
+    <div class="small text-muted mb-3">{% t "Choose a backup file saved on this computer, phone or tablet (.dump or .json). It is added to Backup files below as From a device; press Restore on it there." %}</div>
+    <div class="d-flex flex-wrap gap-2"><input type="file" name="backup_file" accept=".dump,.json,application/json,application/octet-stream" class="form-control" style="max-width:22rem" required>
+      <button class="btn btn-outline-primary"><i class="bi bi-upload"></i> {% t "Upload" %}</button></div>
+  </div></form></div>
   <div class="col-lg-6"><form method="post" class="card h-100">{% csrf_token %}<input type="hidden" name="tab" value="backup"><div class="card-body">
     <h6>{% t "Backup settings" %}</h6>
-    <label class="form-label small" for="bk-folder">{% t "Backup folder" %}</label>
-    <input id="bk-folder" name="folder" value="{{ bk.folder_setting }}" class="form-control font-monospace" placeholder="{% t 'Default folder' %}" spellcheck="false" autocomplete="off">
-    <div class="form-text">{% t "Backups are saved in:" %} <span class="bk-path">{{ bk.folder }}</span>{% if not bk.folder_setting %} ({% t "default" %}){% endif %}. {% t "Leave empty for the default folder; a folder outside the project (e.g. an external drive) is safer." %}</div>
+    <label class="form-label small" for="bk-folder">{% t "Backup folder" %} <span class="text-muted fw-normal">({% t "on the computer the app runs on" %})</span></label>
+    <div class="input-group">
+      <input id="bk-folder" name="folder" value="{{ bk.folder_setting }}" class="form-control font-monospace" placeholder="{% t 'Default folder' %}" spellcheck="false" autocomplete="off">
+      <button type="button" class="btn btn-outline-secondary" id="bk-browse" data-url="{% url 'core:backup_folders' %}"><i class="bi bi-folder2-open"></i> {% t "Choose" %}</button>
+    </div>
+    <div class="form-text">{% t "Backups are saved in:" %} <span class="bk-path">{{ bk.folder }}</span>{% if not bk.folder_setting %} ({% t "default" %}){% endif %}. {% t "The monthly, yearly and Back up now backups go here. Leave empty for the default folder; a folder outside the project (e.g. an external drive) is safer." %}</div>
     <div class="form-check form-switch mt-3"><input class="form-check-input" type="checkbox" role="switch" id="bk-monthly" name="monthly" value="1" {% if bk.monthly %}checked{% endif %}>
       <label class="form-check-label" for="bk-monthly"><span class="fw-semibold">{% t "Monthly backup" %}</span><div class="small text-muted">{% t "First backup of every month, kept in the monthly folder" %}</div></label></div>
     <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="bk-yearly" name="yearly" value="1" {% if bk.yearly %}checked{% endif %}>
@@ -358,6 +374,23 @@
   </table></div>
   <div class="card-footer bg-white small text-muted">{% t "Restoring replaces all records, users, labels and estate settings with the backup's data. A safety backup of the current data is saved first (Before a restore). The master login, the subscription, the theme and these backup settings are not changed by a restore." %}</div>
 </div>
+<div class="modal fade" id="folder-modal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header py-2"><h6 class="modal-title"><i class="bi bi-folder2-open text-primary"></i> {% t "Choose the backup folder" %}</h6><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{% t 'Close' %}"></button></div>
+  <div class="modal-body">
+    <div class="small text-muted mb-2">{% t "Folders of the computer the app runs on. Open a folder, then press Use this folder." %}</div>
+    <div class="d-flex align-items-center gap-2 mb-2">
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-fd="up" title="{% t 'Up one folder' %}"><i class="bi bi-arrow-90deg-up"></i></button>
+      <span class="bk-path fw-semibold" data-fd="path"></span>
+    </div>
+    <div class="alert alert-danger small py-2" data-fd="error" hidden></div>
+    <div class="list-group list-group-flush border rounded fd-list" data-fd="list"></div>
+    <div class="small text-muted mt-2" data-fd="empty" hidden>{% t "No folders inside this one." %}</div>
+    <div class="small text-danger mt-2" data-fd="readonly" hidden>{% t "Backups can't be saved in this folder (no permission)." %}</div>
+  </div>
+  <div class="modal-footer py-2"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% t "Cancel" %}</button>
+    <button type="button" class="btn btn-primary" data-fd="use"><i class="bi bi-check2"></i> {% t "Use this folder" %}</button></div>
+</div></div></div>
+<script id="bk-text" type="application/json">{"pick": "{% filter escapejs %}{% t 'Choose a folder and back up' %}{% endfilter %}", "download": "{% filter escapejs %}{% t 'Back up to this device' %}{% endfilter %}", "making": "{% filter escapejs %}{% t 'Making the backup... please wait, this can take a minute.' %}{% endfilter %}", "savedPicked": "{% filter escapejs %}{% t 'Backup saved on this device as {file}.' %}{% endfilter %}", "savedDownload": "{% filter escapejs %}{% t 'Backup downloaded to this device as {file} (see your Downloads, or where your browser saves files).' %}{% endfilter %}", "kept": "{% filter escapejs %}{% t 'Also kept on the server as {file}.' %}{% endfilter %}", "failed": "{% filter escapejs %}{% t 'The backup could not be made.' %}{% endfilter %}", "fileType": "{% filter escapejs %}{% t 'PMS backup' %}{% endfilter %}"}</script>
 <div class="modal fade" id="restore-modal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form method="post" class="modal-content" id="restore-form">{% csrf_token %}
   <input type="hidden" name="tab" value="backup"><input type="hidden" name="action" value="restore"><input type="hidden" name="file" id="restore-file">
   <div class="modal-body p-4">
@@ -466,6 +499,99 @@
   document.querySelectorAll("[data-busy-form]").forEach((f) => f.addEventListener("submit", () => {
     const b = f.querySelector("button"); setTimeout(() => { b.disabled = true; b.insertAdjacentHTML("afterbegin", '<span class="spinner-border spinner-border-sm me-1"></span>'); }, 0);
   }));
+
+  // Back up to this device: the browser saves the file on the computer / phone in use. Where the browser can
+  // (Chrome / Edge on a computer) the folder and name are chosen first; elsewhere it is a normal download.
+  const dev = document.getElementById("bk-device");
+  const T = JSON.parse(document.getElementById("bk-text").textContent);
+  const fill = (t, v) => String(t).replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
+  const picker = typeof window.showSaveFilePicker === "function";
+  const devGo = dev.querySelector('[data-bk="go"]'), out = dev.querySelector('[data-bk="status"]');
+  devGo.querySelector("span").textContent = picker ? T.pick : T.download;
+  const say = (tone, text, extra) => {
+    out.hidden = false;
+    out.className = `small mt-2 text-${tone}`;
+    out.textContent = text;
+    if (extra) { const w = document.createElement("div"); w.className = "text-warning-emphasis"; w.textContent = extra; out.appendChild(w); }
+  };
+  devGo.addEventListener("click", async () => {
+    const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
+    const name = `pms_backup_${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}${dev.dataset.ext}`;
+    let handle = null;
+    if (picker) {
+      try {
+        handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: T.fileType, accept: { "application/octet-stream": [dev.dataset.ext] } }] });
+      } catch (e) {
+        if (e && e.name === "AbortError") return;  // closed without choosing
+        handle = null;  // not allowed here: a normal download instead
+      }
+    }
+    devGo.disabled = true;
+    say("muted", T.making);
+    try {
+      const csrf = dev.querySelector("[name=csrfmiddlewaretoken]").value;
+      const r = await fetch(dev.dataset.url, { method: "POST", headers: { "X-CSRFToken": csrf }, credentials: "same-origin" });
+      if (!r.ok) {
+        let detail = T.failed;
+        try { detail = (await r.json()).detail || detail; } catch (e) { /* not JSON */ }
+        throw new Error(detail);
+      }
+      const kept = r.headers.get("X-Backup-Kept") || "";
+      const warning = decodeURIComponent(r.headers.get("X-Backup-Warning") || "");
+      let saved;
+      if (handle) {
+        await r.body.pipeTo(await handle.createWritable());
+        saved = handle.name;
+      } else {
+        saved = r.headers.get("X-Backup-Name") || name;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(await r.blob());
+        a.download = saved;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 60000);
+      }
+      say("success", fill(handle ? T.savedPicked : T.savedDownload, { file: saved }) + (kept ? " " + fill(T.kept, { file: kept }) : ""), warning);
+    } catch (e) {
+      say("danger", (e && e.message) || T.failed);
+    } finally {
+      devGo.disabled = false;
+    }
+  });
+
+  // Backup folder > Choose: the folders of the computer the app runs on
+  const fm = document.getElementById("folder-modal"), fmodal = new bootstrap.Modal(fm);
+  const fq = (k) => fm.querySelector(`[data-fd="${k}"]`), folderInput = document.getElementById("bk-folder");
+  const browse = document.getElementById("bk-browse");
+  let current = "";
+  async function openFolder(path) {
+    fq("error").hidden = true;
+    try {
+      const r = await fetch(browse.dataset.url + "?path=" + encodeURIComponent(path || ""), { credentials: "same-origin" });
+      const data = await r.json();
+      if (!data.ok) { fq("error").textContent = data.detail; fq("error").hidden = false; return; }
+      current = data.path;
+      fq("path").textContent = data.path;
+      fq("up").disabled = !data.parent;
+      fq("up").dataset.path = data.parent;
+      fq("readonly").hidden = data.writable;
+      const list = fq("list");
+      list.innerHTML = "";
+      data.folders.forEach((f) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "list-group-item list-group-item-action d-flex align-items-center gap-2";
+        b.innerHTML = '<i class="bi bi-folder-fill text-warning"></i>';
+        b.appendChild(document.createTextNode(f.name));
+        b.addEventListener("click", () => openFolder(f.path));
+        list.appendChild(b);
+      });
+      fq("empty").hidden = data.folders.length > 0;
+    } catch (e) { fq("error").textContent = T.failed; fq("error").hidden = false; }
+  }
+  browse.addEventListener("click", () => { openFolder(folderInput.value.trim()); fmodal.show(); });
+  fq("up").addEventListener("click", () => openFolder(fq("up").dataset.path));
+  fq("use").addEventListener("click", () => { folderInput.value = current; fmodal.hide(); folderInput.focus(); });
 })();
 </script>
 {% endif %}

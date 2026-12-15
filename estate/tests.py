@@ -1,4 +1,5 @@
 import datetime as dt
+import re
 from decimal import Decimal as D
 
 from django.contrib.auth import get_user_model
@@ -1427,6 +1428,56 @@ class WorkingTimeAndWageLineTests(TestCase):
         self.assertIn("7 × 940.00; 17 × 860.00", csv_text)
         pdf = self.client.get("/m/group-work/pdf/")
         self.assertEqual(pdf.status_code, 200)
+
+    def test_payslip_detailed_information_day_by_day(self):
+        self.post(**{"pay-TOTAL_FORMS": "1", "pay-0-workers": "17", "pay-0-wage": "860"})  # 7 x 940 + 17 x 860
+        self.post(
+            **{
+                "date": "09/12/26",
+                "male_workers": "6",
+                "female_workers": "4",
+                "pay-TOTAL_FORMS": "1",
+                "pay-0-workers": "2",
+                "pay-0-wage": "865",
+            }
+        )
+        d1, d2 = dt.date(2026, 12, 8), dt.date(2026, 12, 9)
+        calc = payroll.calculate_counts(d1, d2)[None]
+        pay = payroll.save(None, d1, d2, calc)
+        page = self.client.get(f"/m/payroll/{pay.pk}/payslip/")
+        self.assertContains(page, "Detailed information")
+        html = page.content.decode()
+        body = re.sub(r"<[^>]+>", "", html[html.index('id="payDays"') :])
+        for line in ("7 × 940.00 = 6,580.00", "17 × 860.00 = 14,620.00", "8 × 940.00 = 7,520.00", "2 × 865.00"):
+            self.assertIn(line, body)
+        foot = body[body.index("man-days") :]
+        # per wage over the period: the most man-days first
+        self.assertLess(foot.index("17 × 860.00 = 14,620.00"), foot.index("15 × 940.00 = 14,100.00"))
+        self.assertLess(foot.index("15 × 940.00 = 14,100.00"), foot.index("2 × 865.00 = 1,730.00"))
+        self.assertIn("30,450.00", foot)  # 21,200 + 9,250
+        self.assertNotIn("were changed after", body)
+        # an entry changed after the payroll was made: said so
+        g = m.GroupWorkEntry.objects.get(date=d2)
+        g.male_workers = 8
+        g.save()
+        self.assertContains(self.client.get(f"/m/payroll/{pay.pk}/payslip/"), "were changed after")
+
+    def test_payslip_detailed_information_of_an_employee(self):
+        emp = m.Employee.objects.create(full_name="Ravi", job_type=self.job, employment_type=lookup(m.EmploymentType))
+        full = lookup(m.AttendanceStatus, pay_fraction=1)
+        half = lookup(m.AttendanceStatus, pay_fraction=D("0.5"))
+        m.Attendance.objects.create(employee=emp, date=dt.date(2026, 12, 8), status=full, ot_hours=D(2))
+        m.Attendance.objects.create(employee=emp, date=dt.date(2026, 12, 9), status=half)
+        d1, d2 = dt.date(2026, 12, 8), dt.date(2026, 12, 9)
+        pay = payroll.save(emp, d1, d2, payroll.calculate(emp, d1, d2))
+        page = self.client.get(f"/m/payroll/{pay.pk}/payslip/").content.decode()
+        body = re.sub(r"<[^>]+>", "", page[page.index('id="payDays"') :])
+        self.assertIn("1 × 940.00 = 940.00", body)
+        self.assertIn("0.5 × 940.00 = 470.00", body)
+        self.assertIn("2 h = 160.00", body)  # OT 2 h x 80
+        self.assertIn("1.5 × 940.00 = 1,410.00", body)
+        self.assertIn("1,570.00", body)
+        self.assertNotIn("were changed after", body)
 
     def test_more_workers_on_lines_than_in_the_entry(self):
         resp = self.post(**{"pay-TOTAL_FORMS": "1", "pay-0-workers": "30", "pay-0-wage": "860"})

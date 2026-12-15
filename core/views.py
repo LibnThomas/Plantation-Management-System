@@ -550,6 +550,19 @@ def _backup_post(request):
         )
         appsettings.forget()
         messages.success(request, ui("Backup settings saved."))
+    elif action == "upload":
+        upload = request.FILES.get("backup_file")
+        if not upload:
+            messages.error(request, ui("Choose a backup file first."))
+            return back
+        try:
+            name = backups.save_upload(upload)
+        except (backups.BackupError, OSError) as exc:
+            messages.error(request, ui("Upload failed: {error}", error=str(exc)))
+        else:
+            messages.success(
+                request, ui("Uploaded as {file}. Press Restore on it in Backup files to use it.", file=name)
+            )
     elif action == "restore":
         if request.POST.get("confirm") != "yes":
             messages.error(request, ui("Please confirm the restore."))
@@ -579,6 +592,45 @@ def backup_download(request):
     except backups.BackupError as exc:
         raise Http404(str(exc)) from None
     return FileResponse(open(path, "rb"), as_attachment=True, filename=path.name)  # noqa: SIM115
+
+
+@login_required
+@master_required
+@require_POST
+def backup_device(request):
+    """Back up to this device: a fresh backup handed to the browser, which saves it on the computer / phone /
+    tablet in use (in the folder chosen there where the browser can ask). Also kept on the server."""
+    from urllib.parse import quote
+
+    try:
+        path, kept, warning, temporary = backups.device_backup()
+    except (backups.BackupError, OSError) as exc:
+        return JsonResponse({"ok": False, "detail": ui("Backup failed: {error}", error=str(exc))}, status=500)
+    fh = open(path, "rb")  # noqa: SIM115 - closed by FileResponse
+    if temporary:  # made only for this download: gone once it is sent (the open file can still be read)
+        try:
+            path.unlink()
+            path.parent.rmdir()
+        except OSError:
+            pass
+    resp = FileResponse(fh, as_attachment=True, filename=path.name, content_type="application/octet-stream")
+    resp["X-Backup-Name"] = path.name
+    resp["X-Backup-Kept"] = kept
+    resp["X-Backup-Warning"] = quote(warning)
+    return resp
+
+
+@login_required
+@master_required
+def backup_folders(request):
+    """Backup folder > Choose: the folders of the computer the app runs on, one level at a time."""
+    try:
+        # typed like the setting: empty = the current backup folder, a relative name = inside the project
+        typed = request.GET.get("path", "").strip()
+        start = str(backups.resolve_dir(typed) if typed else backups.backup_dir())
+        return JsonResponse({"ok": True, **backups.list_folders(start)})
+    except backups.BackupError as exc:
+        return JsonResponse({"ok": False, "detail": str(exc)})
 
 
 def _db_label(cfg):

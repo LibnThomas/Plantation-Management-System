@@ -98,9 +98,10 @@ def _result(lines, full, half, leave, ot_total):
     }
 
 
-def calculate(emp, d1, d2, ctx=None, block_ids=None):
+def calculate(emp, d1, d2, ctx=None, block_ids=None, days=None):
     """A registered employee: None if there is nothing to pay, else day counts, totals and one
-    breakdown line per rate used."""
+    breakdown line per rate used. `days` (a list) also gets the period day by day (the payslip's Detailed
+    information)."""
     ctx = ctx or PayrollContext(d1, d2, employees=[emp])
     attendance = ctx.attendance.get(emp.pk, {})
     works = ctx.works.get(emp.pk, {})
@@ -121,6 +122,8 @@ def calculate(emp, d1, d2, ctx=None, block_ids=None):
         fraction = a.status.pay_fraction if a else Decimal(1)  # a work entry without attendance = full day
         if not fraction:
             leave += bool(a and a.status.is_leave)
+            if days is not None and a:
+                days.append(_day_row(day, str(a.status)))
             continue
         if fraction >= 1:
             full += 1
@@ -147,8 +150,19 @@ def calculate(emp, d1, d2, ctx=None, block_ids=None):
         line["days"] += fraction
         line["ot_hours"] += ot_hours
         ot_total += ot_hours
+        if days is not None:
+            row = _day_row(day, str(a.status) if a else source_label("individual"))
+            row["pieces"].append({"days": fraction, "rate": rate, "amount": q2(fraction * rate), "source": source})
+            row["ot_hours"] = ot_hours
+            row["ot_amount"] = q2(ot_amount if source == "individual" else ot_hours * (ot_rate or D0))
+            row["total"] = row["pieces"][0]["amount"] + row["ot_amount"]
+            days.append(row)
 
     return _result(lines, full, half, leave, ot_total) if lines else None
+
+
+def _day_row(day, status=""):
+    return {"date": day, "status": status, "workers": D0, "pieces": [], "ot_hours": D0, "ot_amount": D0, "total": D0}
 
 
 def calculate_counts(d1, d2, job_type=None, block_ids=None):
@@ -202,6 +216,58 @@ def calculate_counts(d1, d2, job_type=None, block_ids=None):
         ot_total = sum((x["ot_hours"] for x in lines.values()), D0)
         results[leader_id] = _result(lines, man_days, 0, 0, ot_total)
     return results
+
+
+def count_days(d1, d2, gang_leader_id, block_ids=None, job_ids=None):
+    """A Daily Labour Count payroll day by day (the payslip's Detailed information): one row per date with
+    the workers paid each wage (20 × 940.00, 11 × 860.00), the overtime and the day's total - worked out the
+    same way as calculate_counts."""
+    qs = (
+        m.GroupWorkEntry.objects.filter(date__range=(d1, d2), gang_leader_id=gang_leader_id)
+        .select_related("job_type")
+        .prefetch_related("pay_lines")
+        .order_by("date", "id")
+    )
+    if block_ids:
+        qs = qs.filter(block_id__in=block_ids)
+    if job_ids:
+        qs = qs.filter(job_type_id__in=job_ids)
+    days = OrderedDict()
+    for g in qs:
+        if not g.workers_count and not g.ot_total_hours:
+            continue
+        row = days.setdefault(g.date, _day_row(g.date))
+        row["workers"] += g.workers_count or D0
+        pieces = g.wage_pieces(list(g.pay_lines.all()))
+        for workers, wage, _rest in [p for p in pieces if p[2]] + [p for p in pieces if not p[2]]:
+            if workers:
+                amount = q2(workers * (wage or D0))
+                row["pieces"].append({"days": workers, "rate": wage or D0, "amount": amount, "job": g.job_type.name})
+                row["total"] += amount
+        row["ot_hours"] += g.ot_total_hours or D0
+        row["ot_amount"] += g.ot_amount or D0
+        row["total"] += g.ot_amount or D0
+    return list(days.values())
+
+
+def day_totals(rows):
+    """The Detailed information's total: for each wage (and work type) the days / man-days and amount, the most
+    days first, then the overtime and the total of the period."""
+    groups = OrderedDict()
+    for row in rows:
+        for piece in row["pieces"]:
+            key = (piece.get("job", ""), piece.get("source", ""), piece["rate"])
+            g = groups.setdefault(key, {**piece, "days": D0, "amount": D0})
+            g["days"] += piece["days"]
+            g["amount"] += piece["amount"]
+    return {
+        "lines": sorted(groups.values(), key=lambda g: (-g["days"], -g["rate"])),
+        "days": sum((g["days"] for g in groups.values()), D0),
+        "workers": sum((r["workers"] for r in rows), D0),
+        "ot_hours": sum((r["ot_hours"] for r in rows), D0),
+        "ot_amount": sum((r["ot_amount"] for r in rows), D0),
+        "total": sum((r["total"] for r in rows), D0),
+    }
 
 
 def summary(lines):

@@ -1551,6 +1551,28 @@ def _payslip_lines(p):
     ]
 
 
+def _payslip_days(p):
+    """The payslip's Detailed information: the period day by day, from the entries as they are now."""
+    if p.is_labour_count:
+        # the work types it was made for (Generate Payroll may have been run for one work type)
+        job_ids = {x["job_id"] for x in p.breakdown or [] if x.get("job_id")}
+        rows = payroll.count_days(p.period_from, p.period_to, p.gang_leader_id, p.plot_ids or None, job_ids or None)
+    else:
+        rows = []
+        payroll.calculate(p.employee, p.period_from, p.period_to, block_ids=p.plot_ids or None, days=rows)
+    totals = payroll.day_totals(rows)
+    made = (p.basic_amount or 0) + (p.ot_amount or 0)
+    return {
+        "day_rows": rows,
+        "day_totals": totals,
+        "day_show_job": len({x.get("job") for r in rows for x in r["pieces"] if x.get("job")}) > 1,
+        "day_has_ot": bool(totals["ot_hours"] or totals["ot_amount"]),
+        # entries changed after the payroll was made: say so (re-generating it updates the payroll)
+        "day_changed": bool(rows) and abs(totals["total"] - made) > Decimal("0.01"),
+        "day_made": made,
+    }
+
+
 def _payslip_obj(pk):
     return get_object_or_404(
         m.SalaryPayment.objects.select_related(
@@ -1570,7 +1592,10 @@ def payslip(request, pk):
         {
             "p": p,
             "lines": _payslip_lines(p),
+            # each work type once (a work type paid at several wages has a line per wage)
+            "jobs": list(dict.fromkeys(x["job"] for x in p.breakdown or [] if x.get("job"))),
             **_salary_history(p),
+            **_payslip_days(p),
             "can_pay": cfg.can_edit(request.user) and p.balance > 0 and not p.carried_to_id,
             "today": timezone.localdate(),
             "modes": m.PaymentMode.objects.filter(is_active=True),

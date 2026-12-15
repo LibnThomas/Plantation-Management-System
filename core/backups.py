@@ -7,8 +7,12 @@ Folder layout (the folder is chosen by the master login, default BACKUP_DIR in .
 
     monthly/pms_backup_2026-12.dump        first backup of each month (made automatically)
     yearly/pms_backup_2026.dump            first backup of each year  (made automatically)
-    manual/pms_backup_2026-12-01_10-30-00.dump          "Back up now"
+    manual/pms_backup_2026-12-01_10-30-00.dump          "Back up now" (and "Back up to this device")
     before-restore/pms_backup_2026-12-01_10-31-00.dump  safety copy made before every restore
+    uploaded/pms_backup_2026-12-01_10-32-00.dump        a backup file uploaded from a computer / phone
+
+"Back up to this device" makes a backup and hands it to the browser, so it is saved on whatever computer,
+phone or tablet the master login is using (in a folder chosen there, where the browser allows it).
 
 Files are PostgreSQL dumps (pg_dump custom format, restored with pg_restore). If pg_dump can't be
 found or fails (or the database is SQLite), the backup is written in the app's own JSON format
@@ -31,6 +35,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -52,9 +57,10 @@ KINDS = {
     "yearly": N_("Yearly"),
     "manual": N_("Back up now"),
     "before-restore": N_("Before a restore"),
+    "uploaded": N_("From a device"),
 }
 EXTS = (".dump", ".json")
-FILE_RE = re.compile(r"^(monthly|yearly|manual|before-restore)/" + PREFIX + r"[0-9A-Za-z_.-]+\.(dump|json)$")
+FILE_RE = re.compile(r"^(monthly|yearly|manual|before-restore|uploaded)/" + PREFIX + r"[0-9A-Za-z_.-]+\.(dump|json)$")
 CANDIDATE_DIRS = [
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -379,24 +385,101 @@ def make_backup(kind="manual", copy_from=None):
         while _existing(folder, base.name[len(PREFIX) :]):
             n += 1
             base = folder / f"{PREFIX}{stamp}_{n}"
-        warning, path = "", None
         if copy_from is not None and copy_from.exists():
-            path = Path(str(base) + copy_from.suffix)
+            path, warning = Path(str(base) + copy_from.suffix), ""
             shutil.copy2(copy_from, path)
-        elif is_postgres():
-            tools = find_tools()["tools"]
-            if tools:
-                try:
-                    path = _pg_dump(tools, Path(str(base) + ".dump"))
-                except BackupError as exc:
-                    warning = str(exc)
-            else:
-                warning = "pg_dump was not found (set PG_BIN_DIR in the .env file to its folder)"
-        if path is None:
-            path = _json_dump(Path(str(base) + ".json"))
-            warning = (warning + "; saved in the app's own format (.json) instead") if warning else ""
+        else:
+            path, warning = _write(base)
         _record(app, root, path, warning)
         return {"file": str(path.relative_to(root)), "kind": kind, "made": True, "warning": warning}
+
+
+def _write(base):
+    """The data into base + .dump (pg_dump) or, if that can't be done, base + .json: (path, warning)."""
+    warning, path = "", None
+    if is_postgres():
+        tools = find_tools()["tools"]
+        if tools:
+            try:
+                path = _pg_dump(tools, Path(str(base) + ".dump"))
+            except BackupError as exc:
+                warning = str(exc)
+        else:
+            warning = "pg_dump was not found (set PG_BIN_DIR in the .env file to its folder)"
+    if path is None:
+        path = _json_dump(Path(str(base) + ".json"))
+        warning = (warning + "; saved in the app's own format (.json) instead") if warning else ""
+    return path, warning
+
+
+def device_backup():
+    """Back up to this device: a backup for the browser to save on the computer / phone in use.
+    Returns (path, kept, warning, temporary): it is also kept on the server as a "Back up now" backup
+    (kept = its name there); if the server's backup folder can't be used, it is made in a temporary
+    folder just for this download (temporary = True: the caller deletes it)."""
+    try:
+        result = make_backup("manual")
+        return resolve_file(result["file"]), result["file"], result["warning"], False
+    except BackupError as exc:
+        folder_problem = str(exc)
+    with _lock, use_db(DEFAULT_DB):
+        tmp = Path(tempfile.mkdtemp(prefix="pms_backup_"))
+        path, warning = _write(tmp / f"{PREFIX}{_stamp('manual', timezone.localtime())}")
+    note = f"Not kept on the server: {folder_problem}"
+    return path, "", f"{warning}; {note}" if warning else note, True
+
+
+def save_upload(upload):
+    """A backup file chosen on a computer / phone, put in the backup folder (uploaded/) so it can be
+    restored. The kind is told from the contents, not the name: PostgreSQL dump or the app's JSON."""
+    head = b""
+    for chunk in upload.chunks(64 * 1024):
+        head = chunk[:64]
+        break
+    upload.seek(0)
+    if head.startswith(b"PGDMP"):
+        ext = ".dump"
+    elif head.lstrip()[:1] == b"[":
+        ext = ".json"
+    else:
+        raise BackupError("This is not a backup file of this app (.dump or .json).")
+    with use_db(DEFAULT_DB):
+        root = backup_dir()
+    folder = root / "uploaded"
+    check_dir(folder)
+    stamp = _stamp("uploaded", timezone.localtime())
+    target, n = folder / f"{PREFIX}{stamp}{ext}", 1
+    while target.exists():
+        n += 1
+        target = folder / f"{PREFIX}{stamp}_{n}{ext}"
+    part = target.with_name(target.name + ".part")
+    with open(part, "wb") as fh:
+        for chunk in upload.chunks():
+            fh.write(chunk)
+    os.replace(part, target)
+    return str(target.relative_to(root))
+
+
+def list_folders(text):
+    """App Settings > Backup folder > Choose: the folders inside a folder of the computer the app runs on.
+    {"path", "parent", "folders": [{"name", "path"}], "writable"}; hidden folders are left out."""
+    path = Path(text).expanduser() if text else Path.home()
+    try:
+        path = path.resolve()
+        while not path.is_dir() and path != path.parent:  # a folder that doesn't exist yet: its parent
+            path = path.parent
+        names = sorted(
+            (e.name for e in os.scandir(path) if not e.name.startswith(".") and e.is_dir(follow_symlinks=True)),
+            key=str.lower,
+        )
+    except OSError as exc:
+        raise BackupError(f"Can't open {path}: {exc.strerror or exc}.") from exc
+    return {
+        "path": str(path),
+        "parent": str(path.parent) if path.parent != path else "",
+        "folders": [{"name": n, "path": str(path / n)} for n in names[:500]],
+        "writable": os.access(path, os.W_OK),
+    }
 
 
 def due_kinds(app=None):

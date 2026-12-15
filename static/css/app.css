@@ -514,3 +514,12 @@ html.app-kb body { padding-bottom: var(--kb, 0px); }
 .hp-table thead th { font-size: .78rem; color: #6c757d; font-weight: 600; }
 
 .table-data tfoot .total-more { margin-top: .15rem; }
+
+/* payslip > Detailed information: the period day by day */
+.pay-days-table { font-size: .85rem; }
+.pay-days-table thead th { font-size: .78rem; color: #6c757d; font-weight: 600; }
+.pay-days-table tfoot td { background: #f1f6f3; border-top: 2px solid var(--pms-leaf); vertical-align: top; }
+
+.bk-kind.uploaded { background: #e0ecff; color: #1d4ed8; }
+.fd-list { max-height: 50vh; overflow-y: auto; }
+.fd-list .list-group-item { font-size: .9rem; }

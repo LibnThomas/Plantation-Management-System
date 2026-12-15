@@ -17,7 +17,7 @@
   <div class="row small mb-3">
     {% if p.is_labour_count %}
     <div class="col-6"><span class="text-muted">{% t "Gang leader / Paid to" %}:</span> <strong>{{ p.payee_name }}</strong>{% if p.gang_leader.phone %}<br><span class="text-muted">{% t "Phone" %}:</span> {{ p.gang_leader.phone }}{% endif %}</div>
-    <div class="col-6 text-end"><span class="badge text-bg-info"><i class="bi bi-people"></i> {% t "Daily labour count" %}</span><br><span class="text-muted">{% t "Work" %}:</span> {% for l in lines %}{{ l.job }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>
+    <div class="col-6 text-end"><span class="badge text-bg-info"><i class="bi bi-people"></i> {% t "Daily labour count" %}</span><br><span class="text-muted">{% t "Work" %}:</span> {{ jobs|join:", " }}</div>
     {% else %}
     <div class="col-6"><span class="text-muted">{% t "Employee" %}:</span> <strong>{{ p.employee.full_name }}</strong><br><span class="text-muted">{% t "Code" %}:</span> {{ p.employee.employee_code }}</div>
     <div class="col-6 text-end"><span class="text-muted">{% t "Job" %}:</span> {{ p.employee.job_type }}<br><span class="text-muted">{% t "Type" %}:</span> {{ p.employee.employment_type }}</div>
@@ -48,6 +48,7 @@
       {% if p.amount_paid %}<div class="small">{% t "Paid" %} {{ p.amount_paid|inr }}{% if p.balance > 0 %} · <span class="text-danger fw-semibold">{% t "Pending" %} {{ p.balance|inr }}</span>{% endif %}</div>{% endif %}</div>
     </div>
   </div>
+  {% include "estate/_payslip_days.html" %}
   <h2 class="h6 mt-4"><i class="bi bi-clock-history text-primary"></i> {% t "Payments" %}</h2>
   {% include "estate/_salary_history.html" %}
   {% if can_pay %}<div class="no-print mt-2"><a class="btn btn-sm btn-primary" href="{% url 'estate:update' 'salary-payments' p.pk %}#id_current_payment"><i class="bi bi-cash-coin"></i> {% t "Pay / record a payment" %}</a></div>{% endif %}
