@@ -6,6 +6,7 @@ from django import forms
 from django.conf import settings
 
 from estate.forms import StyledModelForm, style_fields
+from estate.models import NotificationRule
 
 from . import appsettings
 from .i18n import ui
@@ -159,3 +160,73 @@ class DatabaseForm(forms.Form):
         cfg = {k: (str(d.get(k) or "").strip() or str(self.env.get(k) or "")) for k in ("NAME", "USER", "HOST", "PORT")}
         cfg["PASSWORD"] = d.get("PASSWORD") or self.saved.get("PASSWORD") or str(self.env.get("PASSWORD") or "")
         return cfg
+
+
+class NotificationRuleForm(StyledModelForm):
+    """App Settings > Notifications > add / change a notification (estate/notifications.py)."""
+
+    weekdays = forms.MultipleChoiceField(required=False, widget=forms.CheckboxSelectMultiple)
+
+    class Meta:
+        model = NotificationRule
+        fields = [
+            "name",
+            "module",
+            "trigger",
+            "time",
+            "weekdays",
+            "block",
+            "job_type",
+            "recipients",
+            "users",
+            "title",
+            "message",
+            "enabled",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        from django.contrib.auth import get_user_model
+
+        from estate import notifications
+        from estate.forms import TimeInput
+
+        super().__init__(*args, **kwargs)
+        f = self.fields
+        f["module"] = forms.ChoiceField(choices=notifications.modules(), label=ui("Module"))
+        f["module"].widget.attrs["class"] = "form-select"
+        f["trigger"].choices = [(k, ui(v)) for k, v in f["trigger"].choices]
+        f["recipients"].choices = [(k, ui(v)) for k, v in f["recipients"].choices]
+        f["weekdays"].choices = [(str(v), ui(label)) for v, label in WEEKDAYS]
+        f["weekdays"].label = ui("Days")
+        f["time"].widget = TimeInput(attrs={"class": "form-control"})
+        f["users"].widget = forms.CheckboxSelectMultiple(attrs={"class": "btn-check"})
+        f["users"].queryset = get_user_model().objects.filter(is_active=True).order_by("username")
+        f["message"].widget.attrs["rows"] = 4
+        f["users"].required = False
+        if self.instance.pk:
+            self.initial["weekdays"] = [str(d) for d in self.instance.days]
+        else:
+            self.initial.setdefault("weekdays", ["0", "1", "2", "3", "4", "5"])
+
+    def clean(self):
+        from estate import notifications
+        from estate.registry import get as get_cfg
+
+        d = super().clean()
+        cfg = get_cfg(d.get("module") or "")
+        names = {x.name for x in cfg.model._meta.get_fields()} if cfg else set()
+        if d.get("block") and "block" not in names:
+            self.add_error("block", ui("This module has no plot."))
+        if d.get("job_type") and "job_type" not in names:
+            self.add_error("job_type", ui("This module has no work type."))
+        if d.get("trigger") == "due" and d.get("module") not in notifications.DUE_FIELDS:
+            self.add_error("trigger", ui("Only Fertilizer & Field Work has a due date (Next due date)."))
+        if d.get("recipients") == "users" and not d.get("users"):
+            self.add_error("users", ui("Choose who gets it."))
+        if not d.get("weekdays"):
+            self.add_error("weekdays", ui("Choose at least one day."))
+        return d
+
+    def save(self, commit=True):
+        self.instance.weekdays = ",".join(sorted(self.cleaned_data.get("weekdays") or []))
+        return super().save(commit)

@@ -11,6 +11,7 @@ uharfbuzz = ">=0.40"
 pillow = ">=10"
 cryptography = ">=42"
 segno = ">=1.6"
+pywebpush = ">=2.0"
 gunicorn = {version = ">=22.0", markers = "sys_platform != 'win32'"}
 
 [dev-packages]

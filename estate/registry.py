@@ -50,6 +50,8 @@ class ModuleConfig:
     cell_funcs: dict = field(default_factory=dict)
     # CSV: extra columns after the record's fields: [(label, function(record) -> text)]
     csv_extra: list = field(default_factory=list)
+    # "Harvest round" filter: the path to the harvest's round from this model ("harvest_round" for harvests)
+    round_filter: str | None = None
 
     def can_edit(self, user):
         return user.is_staff or not self.staff_edit
@@ -343,6 +345,7 @@ MODULES = [
             "quality_notes",
         ],
         search_fields=["harvest_round", "remarks", "quality_notes"],
+        round_filter="harvest_round",
         filter_fields=["product", "job_type", "block"],
         sum_fields=["quantity"],
         help_text="Raw produce collected from the farm: cardamom, pepper, coffee... The people who did the "
@@ -373,6 +376,7 @@ MODULES = [
             "remarks",
         ],
         search_fields=["batch_no", "output_grade", "remarks"],
+        round_filter="inputs__harvest__harvest_round",  # the harvest the batch used
         filter_fields=["product", "block", "process_type"],
         sum_fields=["input_quantity", "output_quantity", "total_cost"],
         # overall figures of all the batches shown (weighted by quantity, not an average of the rows)

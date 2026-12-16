@@ -27,6 +27,27 @@ MIX_TYPES = [("water", "Mixed in water"), ("dry", "Dry mix (no water)")]
 _WEIGHING_SPLIT = re.compile(r"[\s;+]+")  # not commas: "1,500" is shown as a mistake, not 1 and 500
 
 
+def round_key(text):
+    """Harvest rounds typed differently are the same round: "Round 3", "round 3", "R-3", "3" -> "3".
+    Without a number: the text in lower case ("" for none)."""
+    text = (text or "").strip()
+    digits = re.search(r"\d+", text)
+    return str(int(digits.group())) if digits else text.lower()
+
+
+def harvest_rounds(queryset=None):
+    """[(key, label, [spellings])] of the harvest rounds entered, in round order (Round 1, Round 2 ...)."""
+    qs = queryset if queryset is not None else Harvest.objects.all()
+    found = {}
+    for text in qs.exclude(harvest_round="").values_list("harvest_round", flat=True).distinct():
+        found.setdefault(round_key(text), set()).add(text)
+    out = []
+    for key, spellings in found.items():
+        label = ui("Round {n}", n=key) if key.isdigit() else sorted(spellings)[0]
+        out.append((key, label, sorted(spellings)))
+    return sorted(out, key=lambda r: (not r[0].isdigit(), int(r[0]) if r[0].isdigit() else 0, r[0]))
+
+
 def parse_weighings(text):
     """Harvest weighed at different times: '150\\n140\\n20' -> ([150, 140, 20], []). One weight on each line
     (spaces or + between them also work); the second list has what is not a number."""

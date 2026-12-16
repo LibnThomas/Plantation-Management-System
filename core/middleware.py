@@ -134,9 +134,12 @@ class ScheduledBackupMiddleware:
     def __call__(self, request):
         response = self.get_response(request)
         if not request.path.startswith("/static/"):
+            from estate.notifications import ensure_running
+
             from .backups import maybe_run_scheduled
 
             maybe_run_scheduled()
+            ensure_running()  # notifications: checked every minute in the background (started once)
         return response
 
 

@@ -106,6 +106,22 @@ def apply_filters(cfg, request, qs, with_widgets=False):
             widgets.append(
                 {"name": name, "label": field_label(cfg.model, name), "options": options, "selected": selected}
             )
+    if cfg.round_filter:  # harvest round: Round 3 / round 3 / 3 are the same round
+        rounds = m.harvest_rounds()
+        selected = params.get("round", "")
+        spellings = next((r[2] for r in rounds if r[0] == selected), None)
+        if spellings is not None:
+            if cfg.round_filter == "harvest_round":
+                qs = qs.filter(harvest_round__in=spellings)
+            else:  # through the harvest a record used (a processing batch): no row counted twice
+                path = cfg.round_filter.split("__")
+                reverse = cfg.model._meta.get_field(path[0])  # e.g. a batch's "inputs" (harvest processed)
+                inner = "__".join(path[1:])
+                ids = reverse.related_model.objects.filter(**{f"{inner}__in": spellings}).values(reverse.field.name)
+                qs = qs.filter(pk__in=ids)
+        if with_widgets:
+            options = [(key, label) for key, label, _s in rounds]
+            widgets.append({"name": "round", "label": ui("Harvest round"), "options": options, "selected": selected})
     return qs, widgets
 
 

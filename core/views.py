@@ -14,24 +14,28 @@ from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from . import appsettings, backups, i18n, modules, renewal_codes, subscription
 from . import demo as demo_service
 from .exports import csv_response
-from .forms import DatabaseForm, GeneralForm, SecurityForm, ThemeForm
+from .forms import DatabaseForm, GeneralForm, NotificationRuleForm, SecurityForm, ThemeForm
 from .i18n import N_, ui
 from .master import is_master
 from .middleware import DEMO_SESSION_KEY, LANG_SESSION_KEY
 from .models import (
+    WEEKDAYS,  # noqa: E402
     ActivityLog,
     AppSettings,
     FontChoice,
     Label,
     ModuleSetting,
+    PushDevice,
     SubscriptionLog,
     ThemePreset,
     UserPreference,
@@ -209,8 +213,18 @@ def text_size(request):
 # App Settings (administrators only)
 # ---------------------------------------------------------------------------
 admin_required = user_passes_test(lambda u: u.is_active and u.is_superuser)
-SETTINGS_TABS = ("general", "theme", "subscription", "security", "database", "modules", "backup", "activity")
-MASTER_TABS = ("database", "modules", "backup", "activity")  # only the master login sees these
+SETTINGS_TABS = (
+    "general",
+    "theme",
+    "subscription",
+    "security",
+    "database",
+    "modules",
+    "notifications",
+    "backup",
+    "activity",
+)
+MASTER_TABS = ("database", "modules", "notifications", "backup", "activity")  # only the master login sees these
 
 
 @login_required
@@ -243,6 +257,8 @@ def app_settings(request):
         return _backup_post(request)
     elif request.method == "POST" and tab == "modules":
         return _modules_post(request)
+    elif request.method == "POST" and tab == "notifications":
+        return _notifications_post(request)
     elif request.method == "POST" and tab in forms_:
         data, files = request.POST, request.FILES
         form = {
@@ -279,6 +295,7 @@ def app_settings(request):
             ("security", "bi-shield-lock", ui("Security")),
             *([("database", "bi-database", ui("Database"))] if master and settings.DB_SWITCH_ALLOWED else []),
             *([("modules", "bi-toggles", ui("Modules"))] if master else []),
+            *([("notifications", "bi-bell", ui("Notifications"))] if master and not settings.MOBILE_APP else []),
             *([("backup", "bi-archive", ui("Backup & restore"))] if master else []),
             *([("activity", "bi-clock-history", ui("Activity log"))] if master else []),
         ],
@@ -297,6 +314,8 @@ def app_settings(request):
         ctx.update(_subscription_ctx(request, app, master))
     if tab == "backup":
         ctx.update(_backup_ctx())
+    if tab == "notifications":
+        ctx.update(_notifications_ctx())
     if tab == "modules":
         ctx["module_groups"] = modules.grouped(modules.off_keys())
     if tab == "activity":
@@ -769,3 +788,231 @@ def mobile_server_error(request):
         f"<pre style='white-space:pre-wrap;font-size:11px;background:#f4f4f4;padding:10px'>{html.escape(details)}</pre>"
         "</body></html>"
     )
+
+
+# ---------------------------------------------------------------------------
+# Notifications (push): each person turns them on per device; the master login sets them up
+# ---------------------------------------------------------------------------
+def _device_label(request):
+    agent = request.META.get("HTTP_USER_AGENT", "")
+    browser = next((b for b in ("Edg", "OPR", "Firefox", "Chrome", "Safari") if b in agent), "")
+    browser = {"Edg": "Edge", "OPR": "Opera"}.get(browser, browser)
+    system = next(
+        (
+            n
+            for k, n in (
+                ("Android", "Android"),
+                ("iPhone", "iPhone"),
+                ("iPad", "iPad"),
+                ("Mac", "Mac"),
+                ("Windows", "Windows"),
+                ("Linux", "Linux"),
+            )
+            if k in agent
+        ),
+        "",
+    )
+    return " - ".join(x for x in (browser, system) if x) or ui("Browser")
+
+
+@login_required
+def notifications(request):
+    """Settings > Notifications: turn them on / off on this device, send a test."""
+    from . import push
+
+    return render(
+        request,
+        "core/notifications.html",
+        {
+            "available": push.available(),
+            "devices": PushDevice.objects.filter(user=request.user),
+            "public_key": push.public_key() if push.available() else "",
+        },
+    )
+
+
+def _json_body(request):
+    try:
+        return json.loads(request.body or b"{}")
+    except ValueError:
+        return {}
+
+
+@login_required
+@require_POST
+def notification_subscribe(request):
+    from . import push
+
+    data = _json_body(request)
+    try:
+        push.save_device(request.user, data.get("subscription") or {}, _device_label(request))
+    except ValueError as exc:
+        return JsonResponse({"ok": False, "detail": str(exc)}, status=400)
+    return JsonResponse({"ok": True})
+
+
+@login_required
+@require_POST
+def notification_unsubscribe(request):
+    endpoint = _json_body(request).get("endpoint") or request.POST.get("endpoint") or ""
+    qs = PushDevice.objects.filter(endpoint=endpoint)
+    if not request.is_master:
+        qs = qs.filter(user=request.user)
+    if request.POST.get("device", "").isdigit():  # the list of devices (own, or all for the master)
+        qs = PushDevice.objects.filter(pk=int(request.POST["device"]))
+        if not request.is_master:
+            qs = qs.filter(user=request.user)
+    qs.delete()
+    if request.headers.get("Accept", "").startswith("application/json"):
+        return JsonResponse({"ok": True})
+    return redirect(request.POST.get("next") or "core:notifications")
+
+
+@login_required
+@require_POST
+def notification_test(request):
+    from . import push
+
+    n = push.send(
+        [request.user],
+        ui("PMS notifications work"),
+        ui("This device will get the notifications from {estate}.", estate=appsettings.current().estate_name),
+        "/",
+        tag="pms-test",
+    )
+    return JsonResponse({"ok": True, "sent": n})
+
+
+@csrf_exempt
+@require_POST
+def notification_season(request, token):
+    """The notification's "Season over" button: no more of these reminders until the next entry is added.
+    The link itself (signed, for 14 days) is the permission, as it comes from the notification."""
+    from django.core import signing
+
+    from estate import notifications as notes
+
+    try:
+        rule = notes.rule_from_token(token)
+    except (signing.BadSignature, notes.m.NotificationRule.DoesNotExist):
+        return JsonResponse({"ok": False}, status=400)
+    type(rule).objects.filter(pk=rule.pk).update(paused=True)
+    return JsonResponse({"ok": True})
+
+
+def _notifications_ctx():
+    from estate import notifications as notes
+    from estate.models import NotificationRule
+
+    from . import push
+
+    titles = dict(notes.modules())
+    days = dict(WEEKDAYS)
+    rules = []
+    for r in NotificationRule.objects.select_related("block", "job_type").prefetch_related("users"):
+        r.module_title = titles.get(r.module, r.module)
+        r.days_text = ui("Every day") if len(r.days) == 7 else ", ".join(ui(days[d])[:3] for d in r.days)
+        r.last = r.sent.first()
+        rules.append(r)
+    return {
+        "push_ok": push.available(),
+        "rules": rules,
+        "devices": PushDevice.objects.select_related("user"),
+    }
+
+
+def _notifications_post(request):
+    from estate.models import NotificationRule
+
+    back = redirect(f"{request.path}?tab=notifications")
+    action, pk = request.POST.get("action"), request.POST.get("rule", "")
+    rule = NotificationRule.objects.filter(pk=int(pk)).first() if pk.isdigit() else None
+    if action == "toggle" and rule:
+        rule.enabled = not rule.enabled
+        rule.save(update_fields=["enabled", "updated_at"])
+    elif action == "resume" and rule:
+        rule.paused = False
+        rule.save(update_fields=["paused", "updated_at"])
+    elif action == "pause" and rule:
+        rule.paused = True
+        rule.save(update_fields=["paused", "updated_at"])
+    elif action == "remove_device" and request.POST.get("device", "").isdigit():
+        PushDevice.objects.filter(pk=int(request.POST["device"])).delete()
+    return back
+
+
+@login_required
+@master_required
+def notification_rule(request, pk=None):
+    """App Settings > Notifications: add or change a notification."""
+    from estate import notifications as notes
+    from estate.models import NotificationRule
+
+    rule = get_object_or_404(NotificationRule, pk=pk) if pk else None
+    form = NotificationRuleForm(request.POST or None, instance=rule)
+    if request.method == "POST" and form.is_valid():
+        saved = form.save()
+        messages.success(request, ui("Notification saved: {name}", name=saved.name))
+        if "test" in request.POST:
+            return redirect("core:notification_rule_test_page", pk=saved.pk)
+        return redirect(f"{reverse('core:app_settings')}?tab=notifications")
+    return render(
+        request,
+        "core/notification_rule.html",
+        {
+            "form": form,
+            "rule": rule,
+            "placeholders": {slug: notes.placeholders(slug) for slug, _t in notes.modules()},
+            "module_fields": notes.module_fields(),
+        },
+    )
+
+
+@login_required
+@master_required
+def notification_rule_test(request, pk):
+    """Try a notification now (whatever the time): what it says with today's data, sent to this login's
+    devices."""
+    from estate import notifications as notes
+    from estate.models import NotificationRule
+
+    from . import push
+
+    rule = get_object_or_404(NotificationRule, pk=pk)
+    today = timezone.localdate()
+    records = notes.evaluate(rule, today) if rule.trigger != "new" else None
+    happening = records is not None
+    if records is None:  # nothing to tell right now: show it with the latest entries
+        cfg = notes.get_cfg(rule.module)
+        qs = notes._records(rule, cfg)
+        last = qs.order_by(f"-{cfg.date_field}").values_list(cfg.date_field, flat=True).first()
+        records = list(qs.filter(**{cfg.date_field: last})) if last else []
+    title, body = notes.message(rule, records, today)
+    sent = 0
+    if request.method == "POST":
+        sent = push.send([request.user], title, body, notes.link(rule), tag=f"pms-rule-{rule.pk}")
+    return render(
+        request,
+        "core/notification_test.html",
+        {
+            "rule": rule,
+            "title": title,
+            "body": body,
+            "happening": happening,
+            "sent": sent,
+            "posted": request.method == "POST",
+            "devices": PushDevice.objects.filter(user=request.user).count(),
+        },
+    )
+
+
+@login_required
+@master_required
+@require_POST
+def notification_rule_delete(request, pk):
+    from estate.models import NotificationRule
+
+    rule = get_object_or_404(NotificationRule, pk=pk)
+    messages.success(request, ui("Notification deleted: {name}", name=rule.name))
+    rule.delete()
+    return redirect(f"{reverse('core:app_settings')}?tab=notifications")

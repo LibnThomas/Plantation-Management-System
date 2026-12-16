@@ -38,4 +38,5 @@ class CoreConfig(AppConfig):
         from django.utils.autoreload import autoreload_started
 
         autoreload_started.connect(_watch_database_choice, dispatch_uid="pms_watch_db_choice")
-        audit.connect([*apps.get_app_config("estate").get_models(), AppSettings])
+        logged = [x for x in apps.get_app_config("estate").get_models() if x._meta.model_name != "notificationsent"]
+        audit.connect([*logged, AppSettings])

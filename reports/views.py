@@ -118,6 +118,17 @@ def dashboard(request):
 
     # --- charts ---
     prod = an.production(last12_start, today, "month")
+    # harvest chart: by month (above) or, chosen on the dashboard, by week / year / harvest round
+    ten_weeks = today - dt.timedelta(days=today.weekday() + 63)  # this week and the 9 before it
+    first_harvest = m.Harvest.objects.order_by("date").values_list("date", flat=True).first() or today
+    years_start = max(first_harvest, today.replace(year=today.year - 9)).replace(month=1, day=1)
+    prod_views = {
+        "month": {"labels": prod["labels"], "series": prod["series"]},
+        "week": an.production(ten_weeks, today, "week"),
+        "year": an.production(years_start, today, "year"),
+        "round": an.harvest_by_round(season_start, today),
+    }
+    prod_views = {k: {"labels": v["labels"], "series": v["series"]} for k, v in prod_views.items()}
     last12_rows = [r for r in all_rows if r["date"] >= last12_start]
     costs = an.series_by_period(last12_rows, last12_start, today, "month", series_key="cat")
     cost_total = an.series_by_period(last12_rows, last12_start, today, "month")
@@ -177,7 +188,8 @@ def dashboard(request):
                         {"label": ui("Costs"), "data": cost_total["series"][0]["data"] if cost_total["series"] else []},
                     ],
                 },
-                "prod": {"labels": prod["labels"], "series": prod["series"]},
+                "prod": prod_views["month"],
+                "prod_views": prod_views,
                 "cost": {"labels": costs["labels"], "series": costs["series"]},
                 "labour": {
                     "labels": [x["name"] for x in labour_fy[:8]],
@@ -187,6 +199,12 @@ def dashboard(request):
             },
             "due": due,
             "overdue": sum(1 for o in due if o.next_due_date < today),
+            "prod_choices": [
+                ("round", ui("Harvest round")),
+                ("week", ui("Weekly")),
+                ("month", ui("Monthly")),
+                ("year", ui("Yearly")),
+            ],
             "recent_harvests": m.Harvest.objects.select_related("product__unit", "block").order_by("-date", "-id")[:5],
             "recent_ops": m.FieldOperation.objects.select_related("block", "operation_type").order_by("-date", "-id")[
                 :5

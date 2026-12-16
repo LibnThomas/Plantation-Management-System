@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% load core_tags %}
+{% block title %}{% t "Try a notification" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1><i class="bi bi-send text-primary"></i> {% t "Try a notification" %}: {{ rule.name }}</h1></div>
+  <div class="d-flex gap-2"><a href="{% url 'core:notification_rule' rule.pk %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-pencil"></i> {% t "Change" %}</a>
+    <a href="{% url 'core:app_settings' %}?tab=notifications" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> {% t "Back" %}</a></div>
+</div>
+<div class="row g-3"><div class="col-lg-7"><div class="card"><div class="card-body">
+  <div class="small text-muted mb-2">{% if happening %}{% t "It would be sent today (when its time comes): this is the message." %}{% else %}{% t "Nothing to tell right now (e.g. the entry is already there), so it would not be sent today. This is how it looks with the latest entries:" %}{% endif %}</div>
+  <div class="nt-preview"><div class="d-flex gap-2"><img src="/static/icons/icon-96.png" alt="" width="36" height="36" class="rounded"><div><div class="fw-semibold">{{ title }}</div><div class="small nt-body">{{ body }}</div></div></div></div>
+  {% if posted %}<div class="alert {% if sent %}alert-success{% else %}alert-warning{% endif %} small mt-3 mb-0">{% if sent %}{% t "Sent to {n} of your device(s)." n=sent %}{% else %}{% t "Not sent: turn on notifications on this device first (user menu > Notifications)." %}{% endif %}</div>{% endif %}
+  <form method="post" class="mt-3">{% csrf_token %}<button class="btn btn-primary"{% if not devices %} disabled{% endif %}><i class="bi bi-send"></i> {% t "Send it to my devices now" %}</button>
+    {% if not devices %}<a href="{% url 'core:notifications' %}" class="btn btn-link">{% t "Turn on notifications on this device" %}</a>{% endif %}</form>
+</div></div></div></div>
+{% endblock %}

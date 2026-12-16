@@ -80,9 +80,14 @@
 {# ---------- Production + workforce ---------- #}
 <div class="row g-3 mb-3">
   <div class="col-lg-6"><div class="card h-100">
-    <div class="card-header dash-ch"><span><i class="bi bi-basket"></i> {% t "Harvest by month (last 12 months)" %}</span><a href="{% url 'reports:analysis' %}?range=last_12#production" class="small">{% t "Details" %}</a></div>
-    <div class="card-body"><div class="chart-box"><canvas id="prodChart"></canvas></div>
-      {% if not charts.prod.series %}<div class="text-muted small text-center">{% t "No harvest recorded" %}</div>{% endif %}</div></div></div>
+    <div class="card-header dash-ch"><span><i class="bi bi-basket"></i> <span data-prod-title>{% t "Harvest by month (last 12 months)" %}</span></span><a href="{% url 'reports:analysis' %}?range=last_12#production" class="small">{% t "Details" %}</a></div>
+    <div class="card-body">
+      <div class="btn-group btn-group-sm flex-wrap mb-2 prod-view" role="group" aria-label="{% t 'Harvest' %}">
+        {% for key, label in prod_choices %}<input type="radio" class="btn-check" name="prodView" id="prodView-{{ key }}" value="{{ key }}" autocomplete="off"{% if key == "month" %} checked{% endif %}>
+        <label class="btn btn-outline-primary" for="prodView-{{ key }}">{{ label }}</label>{% endfor %}
+      </div>
+      <div class="chart-box"><canvas id="prodChart"></canvas></div>
+      <div class="text-muted small text-center" data-prod-empty{% if charts.prod.series %} hidden{% endif %}>{% t "No harvest recorded" %}</div></div></div></div>
   <div class="col-lg-6"><div class="card h-100">
     <div class="card-header dash-ch"><span><i class="bi bi-person-workspace"></i> {% t "Workers per day (last 14 days)" %}</span><a href="{% url 'reports:analysis' %}?range=this_month#workforce" class="small">{% t "Details" %}</a></div>
     <div class="card-body"><div class="chart-box"><canvas id="mandaysChart"></canvas></div></div></div></div>
@@ -183,6 +188,7 @@
   </div></div>
 </div>
 {{ charts|json_script:"chart-data" }}
+<script id="prod-titles" type="application/json">{"month": "{% filter escapejs %}{% t 'Harvest by month (last 12 months)' %}{% endfilter %}", "week": "{% filter escapejs %}{% t 'Harvest by week (last 10 weeks)' %}{% endfilter %}", "year": "{% filter escapejs %}{% t 'Harvest by year' %}{% endfilter %}", "round": "{% filter escapejs %}{% t 'Harvest by round (this crop season)' %}{% endfilter %}"}</script>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'vendor/chartjs/chart.umd.min.js' %}"></script>
@@ -191,7 +197,28 @@
 const C = JSON.parse(document.getElementById("chart-data").textContent);
 const $ = (id) => document.getElementById(id);
 PMSCharts.line($("moneyChart"), C.money.labels, C.money.series);
-PMSCharts.bar($("prodChart"), C.prod.labels, C.prod.series, {stacked: true});
+// harvest: by harvest round / week / month / year (the choice is remembered in this browser)
+(function () {
+  const titles = JSON.parse(document.getElementById("prod-titles").textContent);
+  let chart = null;
+  function show(view) {
+    const d = C.prod_views[view] || C.prod_views.month;
+    if (chart) chart.destroy();
+    chart = PMSCharts.bar($("prodChart"), d.labels, d.series, {stacked: true});
+    document.querySelector("[data-prod-title]").textContent = titles[view];
+    document.querySelector("[data-prod-empty]").hidden = d.series.length > 0;
+  }
+  let view = "month";
+  try { view = localStorage.getItem("pms-dash-harvest") || "month"; } catch (e) { /* storage not available */ }
+  if (!C.prod_views[view]) view = "month";
+  const radio = document.getElementById("prodView-" + view);
+  if (radio) radio.checked = true;
+  show(view);
+  document.querySelectorAll("input[name=prodView]").forEach((r) => r.addEventListener("change", () => {
+    show(r.value);
+    try { localStorage.setItem("pms-dash-harvest", r.value); } catch (e) { /* ignore */ }
+  }));
+})();
 PMSCharts.bar($("mandaysChart"), C.mandays.labels, C.mandays.series, {stacked: true});
 PMSCharts.bar($("costChart"), C.cost.labels, C.cost.series, {stacked: true});
 if (C.labour.labels.length) PMSCharts.ranking($("labourChart"), C.labour.labels, C.labour.data, "{% filter escapejs %}{% t 'Labour cost' %}{% endfilter %}");

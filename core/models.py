@@ -157,6 +157,9 @@ class AppSettings(models.Model):
         validators=[RegexValidator(r"^\d{1,4}$", "Digits only, e.g. 91")],
         help_text="Added to 10-digit numbers when sending by WhatsApp (91 = India)",
     )
+    # push notifications (core/push.py): the keys that sign them, made the first time they are needed
+    push_private_key = models.TextField(blank=True, editable=False)
+    push_public_key = models.CharField(max_length=120, blank=True, editable=False)
     whatsapp_number = models.CharField(
         "WhatsApp number for harvest and processing",
         max_length=20,
@@ -282,3 +285,23 @@ class ModuleSetting(models.Model):
 
     def __str__(self):
         return f"{self.key}: {'on' if self.enabled else 'off'}"
+
+
+class PushDevice(models.Model):
+    """A browser (laptop, phone) where someone turned on PMS notifications (core/push.py)."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_devices")
+    endpoint = models.TextField(unique=True)
+    p256dh = models.CharField(max_length=200)
+    auth = models.CharField(max_length=100)
+    label = models.CharField("Device", max_length=120, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["user__username", "-created_at"]
+        verbose_name = "Notification device"
+
+    def __str__(self):
+        return f"{self.user} - {self.label or self.endpoint[:40]}"

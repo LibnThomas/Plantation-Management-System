@@ -308,6 +308,45 @@
   {% endfor %}
 </div>
 
+{% elif tab == "notifications" %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+  <div class="small text-muted" style="max-width:52rem">{% t "Push notifications go to the laptops and phones where people turned them on (user menu > Notifications), also when PMS is closed. Switch each one on or off, change its time, text and who gets it, or add your own. PMS checks them every minute while it is running." %}</div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{% url 'core:notifications' %}" class="btn btn-outline-secondary"><i class="bi bi-phone"></i> {% t "This device" %}</a>
+    <a href="{% url 'core:notification_rule_add' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> {% t "Add notification" %}</a>
+  </div>
+</div>
+{% if not push_ok %}<div class="alert alert-warning small">{% t "Notifications are not set up on the server yet: the pywebpush package is missing (pip install pywebpush)." %}</div>{% endif %}
+<div class="card mb-3"><div class="table-responsive"><table class="table table-sm align-middle mb-0 nt-rules" data-table-tools="off">
+  <thead><tr><th>{% t "On" %}</th><th>{% t "Notification" %}</th><th>{% t "Module" %}</th><th>{% t "When" %}</th><th>{% t "Time / days" %}</th><th>{% t "Send to" %}</th><th>{% t "Last sent" %}</th><th></th></tr></thead>
+  <tbody>{% for r in rules %}<tr{% if not r.enabled %} class="text-muted"{% endif %}>
+    <td><form method="post">{% csrf_token %}<input type="hidden" name="tab" value="notifications"><input type="hidden" name="action" value="toggle"><input type="hidden" name="rule" value="{{ r.pk }}">
+      <div class="form-check form-switch m-0"><input class="form-check-input" type="checkbox" role="switch" onchange="this.form.submit()" {% if r.enabled %}checked{% endif %} aria-label="{% t 'On' %}"></div></form></td>
+    <td><a href="{% url 'core:notification_rule' r.pk %}" class="fw-semibold">{{ r.name }}</a>{% if r.paused %} <span class="badge text-bg-warning">{% t "Season over" %}</span>{% endif %}
+      <div class="small text-muted nt-msg">{{ r.message }}</div></td>
+    <td class="small">{{ r.module_title }}{% if r.block %}<div class="text-muted">{{ r.block }}</div>{% endif %}{% if r.job_type %}<div class="text-muted">{{ r.job_type }}</div>{% endif %}</td>
+    <td class="small">{{ r.get_trigger_display|tr_ui }}</td>
+    <td class="small text-nowrap">{% if r.trigger != "new" %}{{ r.time|time:"h:i A" }}<br>{% endif %}<span class="text-muted">{{ r.days_text }}</span></td>
+    <td class="small">{{ r.get_recipients_display|tr_ui }}{% if r.recipients == "users" %}<div class="text-muted">{% for u in r.users.all %}{{ u.username }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}</td>
+    <td class="small text-nowrap">{% if r.last %}{{ r.last.sent_at|date:"d/m/y H:i" }}<div class="text-muted">{% t "{n} device(s)" n=r.last.devices %}</div>{% else %}–{% endif %}</td>
+    <td class="text-end text-nowrap">
+      {% if r.trigger == "season" %}<form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="tab" value="notifications"><input type="hidden" name="rule" value="{{ r.pk }}">
+        {% if r.paused %}<button class="btn btn-sm btn-outline-success" name="action" value="resume" title="{% t 'Start the reminders again' %}"><i class="bi bi-play-circle"></i> {% t "Season on" %}</button>
+        {% else %}<button class="btn btn-sm btn-outline-warning" name="action" value="pause" title="{% t 'No more of these reminders until the next entry is added' %}"><i class="bi bi-pause-circle"></i> {% t "Season over" %}</button>{% endif %}</form>{% endif %}
+      <a class="btn btn-sm btn-outline-secondary" href="{% url 'core:notification_rule' r.pk %}" title="{% t 'Change' %}"><i class="bi bi-pencil"></i></a>
+    </td></tr>
+  {% empty %}<tr><td colspan="8" class="text-center text-muted py-4">{% t "No notifications yet." %}</td></tr>{% endfor %}</tbody>
+</table></div></div>
+<div class="card"><div class="card-header bg-white"><i class="bi bi-phone"></i> {% t "Devices that get notifications" %} <span class="small text-muted">({{ devices|length }})</span></div>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0" data-table-tools="off">
+    <thead><tr><th>{% t "User" %}</th><th>{% t "Device" %}</th><th>{% t "Added" %}</th><th>{% t "Last sent" %}</th><th></th></tr></thead>
+    <tbody>{% for d in devices %}<tr>
+      <td>{{ d.user.username }}</td><td>{{ d.label|default:"—" }}{% if d.last_error %}<div class="small text-danger">{{ d.last_error|truncatechars:80 }}</div>{% endif %}</td>
+      <td class="small text-nowrap">{{ d.created_at|date:"d/m/y" }}</td><td class="small text-nowrap">{{ d.last_sent_at|date:"d/m/y H:i"|default:"–" }}</td>
+      <td class="text-end"><form method="post">{% csrf_token %}<input type="hidden" name="tab" value="notifications"><input type="hidden" name="action" value="remove_device"><input type="hidden" name="device" value="{{ d.pk }}"><button class="btn btn-sm btn-outline-danger" title="{% t 'Remove' %}"><i class="bi bi-x-lg"></i></button></form></td>
+    </tr>{% empty %}<tr><td colspan="5" class="text-center text-muted py-3">{% t "No device has turned on notifications yet. Open the user menu > Notifications on each laptop or phone." %}</td></tr>{% endfor %}</tbody>
+  </table></div></div>
+
 {% elif tab == "backup" %}
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
   <div class="small text-muted" style="max-width:52rem">{% t "A backup of the whole database is saved automatically at the start of every month and every year. Only the master login sees this tab and can restore a backup. The demo data is never in a backup." %}</div>

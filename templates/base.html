@@ -56,6 +56,7 @@
           {% endif %}
           {% if not MOBILE_APP %}<li><a class="dropdown-item" href="{% url 'install' %}"><i class="bi bi-phone"></i> {% t "Install the app" %}</a></li>{% endif %}
           <li class="d-none" data-app-only><a class="dropdown-item" href="#" onclick="window.PMSApp.changeServer(); return false;"><i class="bi bi-hdd-network"></i> {% t "Change server" %}</a></li>
+          {% if not MOBILE_APP %}<li><a class="dropdown-item" href="{% url 'core:notifications' %}"><i class="bi bi-bell"></i> {% t "Notifications" %}</a></li>{% endif %}
           <li><a class="dropdown-item" href="{% url 'password_change' %}"><i class="bi bi-key"></i> {% t "Change password" %}</a></li>
           <li><hr class="dropdown-divider"></li>
           <li><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="dropdown-item"><i class="bi bi-box-arrow-right"></i> {% t "Logout" %}</button></form></li>

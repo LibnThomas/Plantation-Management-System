@@ -1,0 +1,32 @@
+{% extends "base.html" %}{% load core_tags %}
+{% block title %}{% t "Notifications" %}{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1><i class="bi bi-bell text-primary"></i> {% t "Notifications" %}</h1>
+  <div class="text-muted small">{% t "Get PMS reminders on this laptop or phone, e.g. when attendance is not marked - also when PMS is closed." %}</div></div></div>
+<div class="row g-3">
+  <div class="col-lg-7"><div class="card h-100" id="pushBox" data-key="{{ public_key }}" data-subscribe="{% url 'core:notification_subscribe' %}" data-unsubscribe="{% url 'core:notification_unsubscribe' %}" data-test="{% url 'core:notification_test' %}"><div class="card-body">{% csrf_token %}
+    <h5 class="mb-2">{% t "This device" %}: <span class="badge text-bg-secondary" data-push="state">…</span></h5>
+    {% if not available %}<div class="alert alert-warning small">{% t "Notifications are not set up on the server yet: the pywebpush package is missing (pip install pywebpush)." %}</div>{% endif %}
+    <div class="alert alert-warning small" data-push="https" hidden>{% t "Browsers allow notifications only when PMS is opened with https:// (e.g. your Cloudflare address) or as localhost on the computer it runs on." %}</div>
+    <div class="alert alert-warning small" data-push="unsupported" hidden>{% t "This browser can't get notifications. On iPhone / iPad: add PMS to the Home Screen (Share > Add to Home Screen), open it from there and turn them on." %}</div>
+    <div class="alert alert-danger small" data-push="denied" hidden>{% t "Notifications are blocked for this site. Allow them in the browser's site settings (the icon left of the address), then try again." %}</div>
+    <div class="d-flex flex-wrap gap-2 mt-3">
+      <button type="button" class="btn btn-primary" data-push="on" hidden><i class="bi bi-bell"></i> {% t "Turn on notifications on this device" %}</button>
+      <button type="button" class="btn btn-outline-primary" data-push="test" hidden><i class="bi bi-send"></i> {% t "Send a test" %}</button>
+      <button type="button" class="btn btn-outline-danger" data-push="off" hidden><i class="bi bi-bell-slash"></i> {% t "Turn off on this device" %}</button>
+    </div>
+    <div class="small mt-2" data-push="note"></div>
+    <div class="small text-muted mt-3">{% t "Which notifications are sent, when, and to whom is set by the master login (App Settings > Notifications)." %}</div>
+  </div></div></div>
+  <div class="col-lg-5"><div class="card h-100"><div class="card-body">
+    <h6>{% t "My devices" %}</h6>
+    <ul class="list-group list-group-flush small">{% for d in devices %}
+      <li class="list-group-item d-flex justify-content-between align-items-center gap-2 px-0">
+        <span><i class="bi bi-laptop"></i> {{ d.label|default:"—" }}<br><span class="text-muted">{% t "Added" %} {{ d.created_at|date:"d/m/y" }}{% if d.last_sent_at %} · {% t "Last sent" %} {{ d.last_sent_at|date:"d/m/y H:i" }}{% endif %}</span>{% if d.last_error %}<br><span class="text-danger">{{ d.last_error|truncatechars:80 }}</span>{% endif %}</span>
+        <form method="post" action="{% url 'core:notification_unsubscribe' %}">{% csrf_token %}<input type="hidden" name="device" value="{{ d.pk }}"><input type="hidden" name="next" value="{{ request.path }}"><button class="btn btn-sm btn-outline-danger" title="{% t 'Remove' %}"><i class="bi bi-x-lg"></i></button></form>
+      </li>{% empty %}<li class="list-group-item px-0 text-muted">{% t "None yet." %}</li>{% endfor %}</ul>
+  </div></div></div>
+</div>
+<script id="push-text" type="application/json">{"on": "{% filter escapejs %}{% t 'On' %}{% endfilter %}", "off": "{% filter escapejs %}{% t 'Off' %}{% endfilter %}", "sent": "{% filter escapejs %}{% t 'Test sent to {n} device(s). It should appear in a few seconds.' %}{% endfilter %}", "none": "{% filter escapejs %}{% t 'No device got it. Turn notifications on again on this device.' %}{% endfilter %}", "failed": "{% filter escapejs %}{% t 'Something went wrong. Try again.' %}{% endfilter %}"}</script>
+<script src="{% static_v 'js/push.js' %}"></script>
+{% endblock %}

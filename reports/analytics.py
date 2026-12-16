@@ -216,6 +216,22 @@ def production(d1, d2, period, product=None):
     return _product_series(qs.filter(product=product) if product else qs, "quantity", d1, d2, period)
 
 
+def harvest_by_round(d1, d2):
+    """Harvest of each round between two dates (Round 1, Round 2 ...), a series per product. "Round 3",
+    "round 3" and "3" are the same round; harvest without a round is left out."""
+    names = _names(m.Product)
+    qs = m.Harvest.objects.filter(date__range=(d1, d2)).exclude(harvest_round="")
+    rounds = m.harvest_rounds(qs)
+    data = defaultdict(lambda: defaultdict(lambda: D0))
+    for text, p, v in qs.order_by().values_list("harvest_round", "product").annotate(v=Sum("quantity")):
+        data[names.get(p) or ui("(not set)")][m.round_key(text)] += Decimal(v or 0)
+    keys = [r[0] for r in rounds]
+    return {
+        "labels": [r[1] for r in rounds],
+        "series": [{"label": str(s), "data": [float(data[s][k]) for k in keys]} for s in sorted(data, key=str)],
+    }
+
+
 def processed_output(d1, d2, period, product=None):
     qs = m.ProcessingBatch.objects.filter(date__range=(d1, d2))
     return _product_series(qs.filter(product=product) if product else qs, "output_quantity", d1, d2, period)

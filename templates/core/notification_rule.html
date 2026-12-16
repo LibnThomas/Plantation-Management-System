@@ -1,0 +1,86 @@
+{% extends "base.html" %}{% load core_tags %}
+{% block title %}{% t "Notification" %}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1><i class="bi bi-bell text-primary"></i> {% if rule %}{% t "Change notification" %}{% else %}{% t "Add notification" %}{% endif %}</h1>
+  <div class="text-muted small">{% t "What PMS checks, when, who gets it, and the message with live data from the entries." %}</div></div>
+  <a href="{% url 'core:app_settings' %}?tab=notifications" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> {% t "Back" %}</a>
+</div>
+<form method="post" class="card" id="ruleForm">{% csrf_token %}<div class="card-body">
+  {% if form.non_field_errors %}<div class="alert alert-danger py-2">{{ form.non_field_errors }}</div>{% endif %}
+  <div class="row g-3">
+    <div class="col-md-8">{% with f=form.name %}{% include "core/_field.html" %}{% endwith %}</div>
+    <div class="col-md-4 d-flex align-items-end"><div class="form-check form-switch">{{ form.enabled }} <label class="form-check-label fw-semibold" for="{{ form.enabled.id_for_label }}">{% t "On" %}</label></div></div>
+    <div class="col-md-4">{% with f=form.module %}{% include "core/_field.html" %}{% endwith %}</div>
+    <div class="col-md-8">{% with f=form.trigger %}{% include "core/_field.html" %}{% endwith %}
+      <div class="form-text" data-nt="season-help">{% t "Reminds you the first day an entry is missed while the work is going on (in season). When entries stop, it goes quiet by itself after one reminder; the Season over button on the notification stops it at once, until the next entry." %}</div></div>
+    <div class="col-md-3" data-nt="time">{% with f=form.time %}{% include "core/_field.html" %}{% endwith %}</div>
+    <div class="col-md-9">
+      <div class="form-label small fw-semibold mb-1">{{ form.weekdays.label }}</div>
+      <div class="chip-pick">{% for c in form.weekdays %}{{ c.tag }}<label class="btn btn-sm btn-outline-primary" for="{{ c.id_for_label }}"><i class="bi bi-check2"></i> {{ c.choice_label }}</label>{% endfor %}</div>
+      {% for e in form.weekdays.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+    </div>
+    <div class="col-md-6" data-nt="block">{% with f=form.block %}{% include "core/_field.html" %}{% endwith %}</div>
+    <div class="col-md-6" data-nt="job_type">{% with f=form.job_type %}{% include "core/_field.html" %}{% endwith %}</div>
+    <div class="col-md-4">{% with f=form.recipients %}{% include "core/_field.html" %}{% endwith %}</div>
+    <div class="col-md-8" data-nt="users">
+      <div class="form-label small fw-semibold mb-1">{{ form.users.label }}</div>
+      <div class="chip-pick">{% for c in form.users %}{{ c.tag }}<label class="btn btn-sm btn-outline-primary" for="{{ c.id_for_label }}"><i class="bi bi-check2"></i> {{ c.choice_label }}</label>{% endfor %}</div>
+      {% for e in form.users.errors %}<div class="invalid-feedback d-block">{{ e }}</div>{% endfor %}
+    </div>
+    <div class="col-12">{% with f=form.title %}{% include "core/_field.html" %}{% endwith %}</div>
+    <div class="col-12">{% with f=form.message %}{% include "core/_field.html" %}{% endwith %}
+      <div class="small mt-2"><span class="text-muted">{% t "Click to add live data (filled in from the entries when it is sent):" %}</span>
+        <div class="nt-chips mt-1" data-nt="chips"></div></div>
+      <div class="form-text">{% t "{today} = the day it is sent; {count} = how many entries; {entries} = one line per entry. The other values come from the entries it is about: the last working day's (season), the due ones, or the new ones. Numbers the list adds up are added up." %}</div>
+    </div>
+  </div>
+</div>
+<div class="card-footer bg-white d-flex flex-wrap gap-2">
+  <button class="btn btn-primary"><i class="bi bi-check2"></i> {% t "Save" %}</button>
+  <button class="btn btn-outline-primary" name="test" value="1"><i class="bi bi-send"></i> {% t "Save and try it" %}</button>
+  <a href="{% url 'core:app_settings' %}?tab=notifications" class="btn btn-link">{% t "Cancel" %}</a>
+  {% if rule %}<button type="submit" form="deleteRule" class="btn btn-outline-danger ms-auto" data-confirm data-kind="{% t 'Notification' %}" data-name="{{ rule.name }}"><i class="bi bi-trash"></i> {% t "Delete" %}</button>{% endif %}
+</div></form>
+{% if rule %}<form method="post" id="deleteRule" action="{% url 'core:notification_rule_delete' rule.pk %}">{% csrf_token %}</form>{% endif %}
+{{ placeholders|json_script:"nt-placeholders" }}
+{{ module_fields|json_script:"nt-fields" }}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  "use strict";
+  const form = document.getElementById("ruleForm");
+  const P = JSON.parse(document.getElementById("nt-placeholders").textContent);
+  const F = JSON.parse(document.getElementById("nt-fields").textContent);
+  const $ = (n) => form.querySelector(`[name="${n}"]`);
+  const box = (k) => form.querySelector(`[data-nt="${k}"]`);
+  let last = $("message");
+  [$("title"), $("message")].forEach((el) => el.addEventListener("focus", () => { last = el; }));
+  function insert(text) {
+    const el = last, a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? el.value.length;
+    el.value = el.value.slice(0, a) + text + el.value.slice(b);
+    el.focus();
+    el.selectionStart = el.selectionEnd = a + text.length;
+  }
+  function update() {
+    const mod = $("module").value, trig = $("trigger").value, has = F[mod] || {};
+    box("time").hidden = trig === "new";
+    box("season-help").hidden = trig !== "season";
+    box("block").hidden = !has.block;
+    box("job_type").hidden = !has.job_type;
+    box("users").hidden = $("recipients").value !== "users";
+    const chips = box("chips");
+    chips.innerHTML = "";
+    (P[mod] || []).forEach((name) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn btn-sm btn-outline-secondary";
+      b.textContent = "{" + name + "}";
+      b.addEventListener("click", () => insert("{" + name + "}"));
+      chips.appendChild(b);
+    });
+  }
+  ["module", "trigger", "recipients"].forEach((n) => $(n).addEventListener("change", update));
+  update();
+});
+</script>
+{% endblock %}

@@ -95,6 +95,8 @@ KEPT_SETTINGS = (
     "background_color",
     "font_id",
     "base_font_size",
+    "push_private_key",  # the devices that turned on notifications keep working after a restore
+    "push_public_key",
 )
 
 _lock = threading.RLock()

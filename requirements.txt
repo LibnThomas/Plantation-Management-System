@@ -5,4 +5,5 @@ uharfbuzz>=0.40
 Pillow>=10
 cryptography>=42
 segno>=1.6
+pywebpush>=2.0  # push notifications (App Settings > Notifications)
 gunicorn>=22.0 ; sys_platform != "win32"
