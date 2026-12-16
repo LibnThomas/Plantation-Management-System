@@ -51,34 +51,41 @@
 <div class="card">
   <div class="card-header d-flex justify-content-between align-items-center">
     <span>{% t "{n} records" n=count %}</span>
-    <button class="btn btn-sm btn-link no-print" onclick="window.print()"><i class="bi bi-printer"></i> {% t "Print" %}</button>
+    <div class="d-flex align-items-center gap-2">
+      {% if cfg.slug in WA_SLUGS %}<button type="button" class="btn btn-sm btn-success no-print" data-whatsapp-selected="{% url 'estate:whatsapp_many' cfg.slug %}" data-whatsapp-kind="{{ cfg.slug }}" data-whatsapp-list hidden><i class="bi bi-whatsapp"></i> {% t "Send ticked by WhatsApp" %} (<span data-wa-count>0</span>)</button>{% endif %}
+      <button class="btn btn-sm btn-link no-print" onclick="window.print()"><i class="bi bi-printer"></i> {% t "Print" %}</button>
+    </div>
   </div>
   <div class="table-responsive table-scroll">
     <table class="table table-hover table-sm table-data mb-0 align-middle">
       <thead><tr>
-        {% for c in columns %}<th class="{% if c.numeric %}num{% endif %}"{% with d=derived_cols|index:forloop.counter0 %}{% if d %} data-derived="{{ d }}"{% endif %}{% endwith %}>{{ c.label }}</th>{% endfor %}
+        {% if cfg.slug in WA_SLUGS %}<th class="no-print wa-tick" data-no-filter><input type="checkbox" class="form-check-input" data-wa-all title="{% t 'Tick all shown' %}" aria-label="{% t 'Tick all shown' %}"></th>{% endif %}
+        {% for c in columns %}<th data-col="{{ c.name }}" class="{% if c.numeric %}num{% endif %}"{% with d=derived_cols|index:forloop.counter0 %}{% if d %} data-derived="{{ d }}"{% endif %}{% endwith %}>{{ c.label }}</th>{% endfor %}
         <th class="text-end no-print">{% t "Actions" %}</th>
       </tr></thead>
       <tbody>{% t 'Edit' as t_edit %}{% t 'Delete' as t_delete %}{% t 'Profile' as t_profile %}{% t 'Payslip' as t_payslip %}
       {% for r in rows %}
         <tr>
+          {% if cfg.slug in WA_SLUGS %}<td class="no-print wa-tick"><input type="checkbox" class="form-check-input" data-wa-pick value="{{ r.obj.pk }}" aria-label="{% t 'Tick' %}"></td>{% endif %}
           {% for v, isnum, sv in r.cells %}<td{% if isnum %} class="num"{% endif %}{% if sv is not None %} data-value="{{ sv }}"{% endif %}>{{ v }}</td>{% endfor %}
           <td class="text-end text-nowrap no-print">
             {% if cfg.slug == 'employees' %}<a class="btn btn-sm btn-link px-1" title="{{ t_profile }}" href="{% url 'estate:employee_profile' r.obj.pk %}"><i class="bi bi-person-lines-fill"></i></a>{% endif %}
             {% if cfg.slug == 'salary-paid' %}<a class="btn btn-sm btn-link px-1" title="{% t 'Payment history' %}" href="{% url 'estate:salary_paid' r.obj.pk %}"><i class="bi bi-eye"></i></a>{% endif %}
             {% if cfg.slug == 'salary-payments' %}<a class="btn btn-sm btn-link px-1" title="{{ t_payslip }}" href="{% url 'estate:payslip' r.obj.pk %}"><i class="bi bi-file-earmark-text"></i></a>{% endif %}
+            {% if cfg.slug in WA_SLUGS %}<a class="btn btn-sm btn-link text-success px-1" title="{% t 'Send by WhatsApp' %}" href="#" data-whatsapp="{% url 'estate:whatsapp_many' cfg.slug %}?ids={{ r.obj.pk }}" data-whatsapp-kind="{{ cfg.slug }}" data-whatsapp-list><i class="bi bi-whatsapp"></i></a>{% endif %}
             {% if can_edit %}<a class="btn btn-sm btn-link px-1" title="{{ t_edit }}" href="{{ r.edit_url }}"><i class="bi bi-pencil-square"></i></a>
             <a class="btn btn-sm btn-link text-danger px-1" title="{{ t_delete }}" href="{{ r.delete_url }}" data-confirm data-kind="{{ record_name }}" data-name="{{ r.obj }}"><i class="bi bi-trash"></i></a>{% endif %}
           </td>
         </tr>
       {% empty %}
-        <tr><td colspan="{{ columns|length|add:1 }}" class="text-center text-muted py-5">
+        <tr><td colspan="{% if cfg.slug in WA_SLUGS %}{{ columns|length|add:2 }}{% else %}{{ columns|length|add:1 }}{% endif %}" class="text-center text-muted py-5">
           <i class="bi bi-inbox fs-2 d-block"></i>{% t "No records yet." %}{% if can_edit and cfg.can_add %} <a href="{% url 'estate:create' cfg.slug %}">{% t "Add the first one" %}</a>{% endif %}
         </td></tr>
       {% endfor %}
       </tbody>
       {% if has_totals and rows %}
       <tfoot><tr>
+        {% if cfg.slug in WA_SLUGS %}<td class="no-print"></td>{% endif %}
         {% for t in total_cells %}<td class="num">{% if forloop.first and t is None %}{% t "Total (all filtered)" %}{% elif t is not None %}{% with d=derived_cols|index:forloop.counter0 %}{% if d %}<span title="{% t 'Overall, from the totals' %}">{{ t|num }}{% if d|slice:"-3:" == "100" %} %{% endif %}</span>{% else %}{{ t|num }}{% endif %}{% endwith %}{% endif %}{% with more=total_more|index:forloop.counter0 %}{% if more %}<div class="total-more">{{ more }}</div>{% endif %}{% endwith %}</td>{% endfor %}
         <td class="no-print"></td>
       </tr></tfoot>
@@ -110,4 +117,5 @@
   </div>
   {% endif %}
 </div>
+{% if cfg.slug in WA_SLUGS %}{% include "estate/_whatsapp.html" %}{% endif %}
 {% endblock %}

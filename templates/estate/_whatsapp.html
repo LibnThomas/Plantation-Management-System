@@ -1,0 +1,32 @@
+{% load core_tags %}<div class="modal fade" id="waModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header py-2"><h6 class="modal-title"><i class="bi bi-whatsapp text-success"></i> {% t "Send by WhatsApp" %}</h6><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="{% t 'Close' %}"></button></div>
+  <div class="modal-body">
+    <div class="small text-muted" data-wa="loading"><span class="spinner-border spinner-border-sm"></span> {% t "Loading…" %}</div>
+    <div data-wa="form" hidden>
+      <label class="form-label small fw-semibold mb-1" for="waPhone">{% t "Mobile number" %}</label>
+      <div class="input-group">
+        <input type="tel" id="waPhone" class="form-control" list="waContacts" autocomplete="off" placeholder="98470 12345">
+        <button type="button" class="btn btn-outline-secondary" data-wa="pick" hidden><i class="bi bi-person-lines-fill"></i> {% t "Phone contacts" %}</button>
+      </div>
+      <datalist id="waContacts"></datalist>
+      <div class="form-text" data-wa="who"></div>
+      <div class="wa-cols mt-2" data-wa="colsbox" hidden>
+        <div class="d-flex flex-wrap align-items-center gap-3 small">
+          <span class="fw-semibold">{% t "In the message" %}:</span>
+          <div class="form-check form-check-inline m-0"><input class="form-check-input" type="radio" name="waMode" id="waModeUsual" value="usual"><label class="form-check-label" for="waModeUsual">{% t "Usual message" %}</label></div>
+          <div class="form-check form-check-inline m-0"><input class="form-check-input" type="radio" name="waMode" id="waModeCols" value="cols"><label class="form-check-label" for="waModeCols">{% t "Columns I choose" %}</label></div>
+        </div>
+        <div class="wa-col-chips mt-2" data-wa="cols" hidden></div>
+      </div>
+      <div class="form-check mt-2" data-wa="morebox" hidden><input class="form-check-input" type="checkbox" id="waMore"><label class="form-check-label small" for="waMore">{% t "Add the day by day details" %}</label></div>
+      <label class="form-label small fw-semibold mb-1 mt-2" for="waText">{% t "Message" %}</label>
+      <textarea id="waText" class="form-control small wa-text" rows="12"></textarea>
+      <div class="form-text">{% t "Change the number or the message if needed. WhatsApp opens with them filled in; press Send there. With no number, WhatsApp asks whom to send it to." %}</div>
+      <div class="alert alert-danger small py-2 mt-2 mb-0" data-wa="error" hidden></div>
+    </div>
+  </div>
+  <div class="modal-footer py-2"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% t "Cancel" %}</button>
+    <button type="button" class="btn btn-success" data-wa="send" disabled><i class="bi bi-whatsapp"></i> {% t "Open WhatsApp" %}</button></div>
+</div></div></div>
+<script id="wa-text" type="application/json">{"loading": "{% filter escapejs %}{% t 'Loading…' %}{% endfilter %}", "for": "{% filter escapejs %}{% t 'Number of {name}' %}{% endfilter %}", "bad": "{% filter escapejs %}{% t 'This does not look like a mobile number. Check it, or leave it empty to choose the person in WhatsApp.' %}{% endfilter %}", "failed": "{% filter escapejs %}{% t 'Could not load the message. Try again.' %}{% endfilter %}"}</script>
+<script src="{% static_v 'js/whatsapp.js' %}" defer></script>

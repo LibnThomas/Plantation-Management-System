@@ -98,6 +98,18 @@ class ThemePreset(models.Model):
         return (getattr(self, f"name_{lang}", "") if lang != "en" else "") or self.name
 
 
+WEEKDAYS = [
+    (0, "Monday"),
+    (1, "Tuesday"),
+    (2, "Wednesday"),
+    (3, "Thursday"),
+    (4, "Friday"),
+    (5, "Saturday"),
+    (6, "Sunday"),
+]
+PAY_PERIODS = [("week", "Weekly"), ("month", "Monthly")]
+
+
 class AppSettings(models.Model):
     """One row (id = 1) with the settings of this installation. Shared by real and demo data."""
 
@@ -124,6 +136,32 @@ class AppSettings(models.Model):
         default=8,
         validators=[MinValueValidator(1), MaxValueValidator(24)],
         help_text="Used to work out harvest per person and per hour (OT is counted in hours)",
+    )
+    # Generate Payroll: the period it starts with (each time it can be changed there)
+    pay_period = models.CharField(
+        "Usual pay period",
+        max_length=5,
+        choices=PAY_PERIODS,
+        default="week",
+        help_text="The period Generate Payroll starts with; it can be changed there every time",
+    )
+    pay_week_start = models.PositiveSmallIntegerField("Pay week starts on", choices=WEEKDAYS, default=0)
+    pay_day = models.PositiveSmallIntegerField(
+        "Pay week ends on (pay day)", choices=WEEKDAYS, default=5, help_text="e.g. Monday to Saturday, paid on Saturday"
+    )
+    # Send by WhatsApp (estate/whatsapp.py)
+    whatsapp_country_code = models.CharField(
+        "Country code for phone numbers",
+        max_length=4,
+        default="91",
+        validators=[RegexValidator(r"^\d{1,4}$", "Digits only, e.g. 91")],
+        help_text="Added to 10-digit numbers when sending by WhatsApp (91 = India)",
+    )
+    whatsapp_number = models.CharField(
+        "WhatsApp number for harvest and processing",
+        max_length=20,
+        blank=True,
+        help_text="Filled in when a harvest or processing batch is sent by WhatsApp (it can be changed each time)",
     )
     # theme
     theme_preset = models.ForeignKey(

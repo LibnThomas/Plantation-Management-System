@@ -239,11 +239,18 @@ class AppSettingsPageTests(Base):
                 "employee_code_prefix": "GV",
                 "batch_no_prefix": "PB",
                 "work_hours_per_day": "8",
+                "pay_period": "month",
+                "pay_week_start": 6,
+                "pay_day": 5,
+                "whatsapp_country_code": "91",
+                "whatsapp_number": "94470 11111",
                 "logo_file": buf,
             },
         )
         app = AppSettings.load()
         self.assertEqual((app.estate_name, app.logo_type), ("Green Valley", "image/png"))
+        self.assertEqual((app.pay_period, app.pay_week_start, app.pay_day), ("month", 6, 5))
+        self.assertEqual(app.whatsapp_number, "94470 11111")
         self.assertEqual(self.client.get("/settings/logo/")["Content-Type"], "image/png")
         self.assertEqual(self.client.get("/m/employees/pdf/").status_code, 200)  # PDF header with the logo
         self.client.post("/settings/text-size/", {"size": 130})

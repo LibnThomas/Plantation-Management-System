@@ -9,7 +9,7 @@ from estate.forms import StyledModelForm, style_fields
 
 from . import appsettings
 from .i18n import ui
-from .models import AppSettings
+from .models import PAY_PERIODS, WEEKDAYS, AppSettings
 
 LOGO_MAX_BYTES = 500 * 1024
 LOGO_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
@@ -32,6 +32,11 @@ class GeneralForm(StyledModelForm):
             "employee_code_prefix",
             "batch_no_prefix",
             "work_hours_per_day",
+            "pay_period",
+            "pay_week_start",
+            "pay_day",
+            "whatsapp_country_code",
+            "whatsapp_number",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -40,6 +45,8 @@ class GeneralForm(StyledModelForm):
         self.fields["logo_file"].help_text = ui("Shown in the top bar, on the login page and on PDF reports")
         self.fields["remove_logo"].label = ui("Remove the current logo")
         self.fields["logo_file"].widget.attrs["accept"] = "image/png,image/jpeg,image/webp"
+        for name, choices in (("pay_period", PAY_PERIODS), ("pay_week_start", WEEKDAYS), ("pay_day", WEEKDAYS)):
+            self.fields[name].choices = [(value, ui(label)) for value, label in choices]
         style_fields({k: self.fields[k] for k in ("logo_file", "remove_logo")})
 
     def clean_logo_file(self):

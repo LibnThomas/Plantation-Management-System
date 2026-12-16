@@ -4,6 +4,7 @@ from core import appsettings
 from core.i18n import LANGUAGES, N_, current_lang, tr, ui
 
 from .registry import MENU_GROUPS, MODULES
+from .whatsapp import SLUGS as WA_SLUGS
 
 
 class _TextSizes:
@@ -98,5 +99,6 @@ def app_context(request):
         "CURRENT_LANG": current_lang(),
         "DEMO_MODE": getattr(request, "demo_mode", False),
         "MOBILE_APP": settings.MOBILE_APP,
+        "WA_SLUGS": WA_SLUGS,  # lists / pages with "Send by WhatsApp" (estate/whatsapp.py)
         "MOBILE_FIRST_LOGIN": mobile_first_login if settings.MOBILE_APP else None,  # only read on the login page
     }

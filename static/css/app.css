@@ -523,3 +523,9 @@ html.app-kb body { padding-bottom: var(--kb, 0px); }
 .bk-kind.uploaded { background: #e0ecff; color: #1d4ed8; }
 .fd-list { max-height: 50vh; overflow-y: auto; }
 .fd-list .list-group-item { font-size: .9rem; }
+
+/* Send by WhatsApp */
+.wa-text { font-family: inherit; white-space: pre-wrap; }
+.table-data .wa-tick { width: 2rem; text-align: center; }
+.wa-col-chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.wa-col-chips .btn { border-radius: 999px; padding: .15rem .65rem; font-size: .8rem; }

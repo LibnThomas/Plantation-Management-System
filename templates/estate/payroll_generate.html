@@ -9,9 +9,22 @@
   <form method="post" id="genForm" class="gen-form">{% csrf_token %}
     {% if form.non_field_errors %}<div class="alert alert-danger py-2">{{ form.non_field_errors }}</div>{% endif %}
     <div class="row g-3">
-      <div class="col-12 col-lg-3">
-        <label class="form-label small mb-1" for="{{ form.date_from.id_for_label }}">{% t "Period" %}</label>
-        <div class="input-group">{{ form.date_from }}<span class="input-group-text px-2">–</span>{{ form.date_to }}</div>
+      <div class="col-12 col-md-6 col-xl-4" id="periodPick">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
+          <label class="form-label small mb-0" for="{{ form.date_from.id_for_label }}">{% t "Period" %}</label>
+          <div class="btn-group btn-group-sm period-kind" role="group" aria-label="{% t 'Period' %}">
+            <button type="button" class="btn btn-outline-primary" data-pk="week">{% t "Weekly" %}</button>
+            <button type="button" class="btn btn-outline-primary" data-pk="month">{% t "Monthly" %}</button>
+            <button type="button" class="btn btn-outline-primary" data-pk="custom">{% t "Custom" %}</button>
+          </div>
+        </div>
+        <div class="input-group">
+          <button type="button" class="btn btn-outline-secondary px-2" data-pk="prev" title="{% t 'Previous' %}" aria-label="{% t 'Previous' %}"><i class="bi bi-chevron-left"></i></button>
+          {{ form.date_from }}<span class="input-group-text px-2">–</span>{{ form.date_to }}
+          <button type="button" class="btn btn-outline-secondary px-2" data-pk="next" title="{% t 'Next' %}" aria-label="{% t 'Next' %}"><i class="bi bi-chevron-right"></i></button>
+        </div>
+        <div class="form-text" data-pk="note"></div>
+        <input type="hidden" name="period_kind" value="{{ period.kind }}">
         {% for f in form.date_from.errors %}<div class="text-danger small">{{ f }}</div>{% endfor %}{% for f in form.date_to.errors %}<div class="text-danger small">{{ f }}</div>{% endfor %}
       </div>
       <div class="col-12 col-lg-3">
@@ -121,6 +134,80 @@
 {% elif request.method == 'POST' %}
 <div class="alert alert-info">{% t "Nothing to pay for the selected period / filters (no attendance, individual work or daily labour count)." %}</div>
 {% endif %}
+{{ period|json_script:"period-cfg" }}
+<script id="period-text" type="application/json">{"weekly": "{% filter escapejs %}{% t 'Weekly' %}{% endfilter %}", "monthly": "{% filter escapejs %}{% t 'Monthly' %}{% endfilter %}", "custom": "{% filter escapejs %}{% t 'Custom' %}{% endfilter %}", "days": "{% filter escapejs %}{% t '{n} days' %}{% endfilter %}"}</script>
+<script>
+// Period: Weekly (the pay week from App Settings, e.g. Monday to Saturday), Monthly, or any dates typed.
+// The arrows go to the previous / next week, month or the same number of days.
+document.addEventListener("DOMContentLoaded", function () {
+  "use strict";
+  const box = document.getElementById("periodPick");
+  const from = document.getElementById("id_date_from"), to = document.getElementById("id_date_to");
+  if (!box || !from || !to || !window.pmsDate) return;
+  const cfg = JSON.parse(document.getElementById("period-cfg").textContent);
+  const T = JSON.parse(document.getElementById("period-text").textContent);
+  const q = (k) => box.querySelector(`[data-pk="${k}"]`);
+  const kindInput = box.querySelector("[name=period_kind]");
+  const parse = (input) => window.pmsDate.parse(input.value);
+  const addDays = (d, n) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; };
+  const same = (a, b) => a && b && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const weekday = (d) => (d.getDay() + 6) % 7;  // Monday = 0, like the server
+  const week = (d) => {
+    const first = addDays(d, -((weekday(d) - cfg.start + 7) % 7));
+    return [first, addDays(first, ((cfg.pay_day - cfg.start + 7) % 7) || 6)];
+  };
+  const month = (d) => [new Date(d.getFullYear(), d.getMonth(), 1), new Date(d.getFullYear(), d.getMonth() + 1, 0)];
+  const put = (input, d) => {
+    if (input._flatpickr) input._flatpickr.setDate(d, false);
+    input.value = window.pmsDate.format(d, input.dataset.fullYear);
+  };
+  const apply = ([a, b]) => { put(from, a); put(to, b); };
+  function detect() {
+    const a = parse(from), b = parse(to);
+    if (!a || !b) return "custom";
+    const w = week(a), mo = month(a);
+    if (same(w[0], a) && same(w[1], b)) return "week";
+    if (same(mo[0], a) && same(mo[1], b)) return "month";
+    return "custom";
+  }
+  let kind = cfg.kind || detect();
+  function show() {
+    kindInput.value = kind;
+    ["week", "month", "custom"].forEach((k) => {
+      q(k).classList.toggle("active", k === kind);
+      q(k).setAttribute("aria-pressed", String(k === kind));
+    });
+    const a = parse(from), b = parse(to);
+    const n = a && b ? Math.round((b - a) / 864e5) + 1 : 0;
+    const days = n > 0 ? T.days.replace("{n}", n) : "";
+    q("note").textContent = kind === "week" ? `${T.weekly}: ${cfg.week_text}${days ? " · " + days : ""}` : days;
+  }
+  function choose(k) {
+    kind = k;
+    const base = parse(from) || new Date();
+    if (k === "week") apply(week(base));
+    else if (k === "month") apply(month(base));
+    show();
+  }
+  function step(dir) {
+    const a = parse(from), b = parse(to);
+    if (!a || !b) return;
+    if (kind === "week") apply(week(addDays(a, 7 * dir)));
+    else if (kind === "month") apply(month(new Date(a.getFullYear(), a.getMonth() + dir, 1)));
+    else {
+      const n = Math.round((b - a) / 864e5) + 1;
+      apply([addDays(a, n * dir), addDays(b, n * dir)]);
+    }
+    show();
+  }
+  ["week", "month", "custom"].forEach((k) => q(k).addEventListener("click", () => choose(k)));
+  q("prev").addEventListener("click", () => step(-1));
+  q("next").addEventListener("click", () => step(1));
+  // dates typed or picked by hand: Weekly / Monthly if they still are one, else Custom
+  [from, to].forEach((el) => el.addEventListener("change", () => { kind = detect(); show(); }));
+  show();
+});
+</script>
 <script>
 (function () {
   "use strict";

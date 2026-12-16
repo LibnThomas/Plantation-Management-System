@@ -13,6 +13,7 @@
     {% elif cfg.slug == 'salary-payments' and instance %}
     <a href="{% url 'estate:payslip' instance.pk %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-file-earmark-text"></i> {% t "Payslip" %}</a>
     {% endif %}
+    {% if instance and cfg.slug in WA_SLUGS %}<button type="button" class="btn btn-sm btn-success" data-whatsapp="{% url 'estate:whatsapp' cfg.slug instance.pk %}" data-whatsapp-kind="{{ cfg.slug }}"><i class="bi bi-whatsapp"></i> WhatsApp</button>{% endif %}
     <a href="{% url 'estate:list' cfg.slug %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> {% t "Back to list" %}</a>
   </div>
 </div>
@@ -881,4 +882,5 @@
   });
 })();
 </script>
+{% if instance and cfg.slug in WA_SLUGS %}{% include "estate/_whatsapp.html" %}{% endif %}
 {% endblock %}

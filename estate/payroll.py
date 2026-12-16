@@ -18,6 +18,7 @@ Two kinds of workers are paid:
    of a count, so nobody is paid twice.
 """
 
+import datetime as dt
 from collections import OrderedDict
 from decimal import Decimal
 
@@ -35,6 +36,28 @@ SOURCES = OrderedDict(
     ]
 )
 D0 = Decimal(0)
+
+
+def pay_week(day, start=0, pay_day=5):
+    """The pay week a date falls in: (first day, pay day). Weekdays 0 = Monday ... 6 = Sunday; the default is
+    Monday to Saturday (a Sunday belongs to the week that ended the day before)."""
+    first = day - dt.timedelta(days=(day.weekday() - start) % 7)
+    length = (pay_day - start) % 7 or 6  # pay day = first day: a whole week
+    return first, first + dt.timedelta(days=length)
+
+
+def pay_month(day):
+    """The calendar month a date falls in: (1st, last day)."""
+    first = day.replace(day=1)
+    following = (first + dt.timedelta(days=32)).replace(day=1)
+    return first, following - dt.timedelta(days=1)
+
+
+def default_period(day, app):
+    """Generate Payroll's starting period: the pay week or month (App Settings > Payroll) of a date."""
+    if app.pay_period == "month":
+        return pay_month(day)
+    return pay_week(day, app.pay_week_start, app.pay_day)
 
 
 def source_label(code):

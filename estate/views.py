@@ -17,9 +17,10 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from core import appsettings, dates, modules
 from core.exports import csv_stream
 from core.i18n import N_, field_label, model_label, module_title, ui
+from core.models import WEEKDAYS
 from core.pdf import new_pdf
 
-from . import deletion, payroll, productivity
+from . import deletion, payroll, productivity, whatsapp
 from . import models as m
 from .forms import (
     PayrollGenerateForm,
@@ -1057,6 +1058,89 @@ def crud_export_pdf(request, slug):
 
 
 @login_required
+def whatsapp_message(request, slug, pk):
+    """Send by WhatsApp: the number (from the app's contacts) and the message, for the page to show before
+    WhatsApp is opened. Payslips, harvests, processing batches and Daily Labour Counts."""
+    if slug not in whatsapp.SLUGS:
+        raise Http404
+    cfg = _cfg_or_404(slug)
+    obj = get_object_or_404(whatsapp.queryset(slug, cfg.model), pk=pk)
+    return _whatsapp_json(whatsapp.message(slug, obj))
+
+
+@login_required
+def whatsapp_many(request, slug):
+    """Send by WhatsApp: the rows ticked in a list (?ids=3,5,8) in one message, oldest first."""
+    if slug not in whatsapp.SLUGS:
+        raise Http404
+    cfg = _cfg_or_404(slug)
+    ids = [int(x) for x in request.GET.get("ids", "").split(",") if x.strip().isdigit()][: whatsapp.MAX_ROWS]
+    order = (cfg.date_field or "pk", "pk")
+    rows = list(whatsapp.queryset(slug, cfg.model).filter(pk__in=ids).order_by(*order))
+    if not rows:
+        raise Http404
+    # the list's columns, for the window's "Columns" choice; ?cols=date,employee,...: only those in the message
+    columns = columns_for(cfg.model, cfg.list_fields)
+    chosen = [n for n in request.GET.get("cols", "").split(",") if n in cfg.list_fields]
+    if chosen:
+        listed = list(base_queryset(cfg).filter(pk__in=ids).order_by(*order))  # with what the list cells read
+        picked = [c for c in columns if c["name"] in chosen]
+        phone, name = whatsapp.recipient(slug, rows)
+        msg = {
+            "phone": phone,
+            "name": name,
+            "text": whatsapp.columns_message(
+                module_title(cfg),
+                listed,
+                picked,
+                lambda o, n: list_cell(cfg, o, n, plain="pdf"),
+                totals=_whatsapp_totals(cfg, listed, picked),
+                date_field=cfg.date_field,
+            ),
+        }
+    else:
+        msg = whatsapp.message_many(slug, rows)
+    return _whatsapp_json(
+        {
+            **msg,
+            "mode": "cols" if chosen else "usual",
+            "columns": [{"name": c["name"], "label": c["label"]} for c in columns],
+        }
+    )
+
+
+def _whatsapp_totals(cfg, rows, picked):
+    """Totals of the ticked rows for the chosen columns that are added up in the list (e.g. Total wages)."""
+    names = [c["name"] for c in picked if c["name"] in cfg.sum_fields or c["name"] in cfg.derived_totals]
+    if len(rows) < 2 or not names:
+        return []
+    qs = cfg.model.objects.filter(pk__in=[r.pk for r in rows])
+    totals = totals_for(cfg, qs)
+    out = []
+    for c in picked:
+        if c["name"] not in names:
+            continue
+        funcs = cfg.cell_funcs.get(c["name"])
+        text = funcs[1](qs, plain="pdf") if funcs else num(totals.get(c["name"]))
+        if c["name"] in cfg.derived_totals and cfg.derived_totals[c["name"]][2] == 100:
+            text = f"{text} %"
+        out.append((c["label"], text))
+    return out
+
+
+def _whatsapp_json(msg):
+    app = appsettings.current()
+    return JsonResponse(
+        {
+            "ok": True,
+            **msg,
+            "country_code": app.whatsapp_country_code or "",
+            "contacts": [{"name": n, "phone": p} for n, p in whatsapp.contacts()],
+        }
+    )
+
+
+@login_required
 def processing_stock(request):
     """Processing batch page. GET: the product's harvest up to the batch date that is not processed yet
     (all of it, or the balance an earlier batch left). POST: all harvest of the product up to the date
@@ -1354,7 +1438,9 @@ def attendance_bulk(request):
 @login_required
 def payroll_generate(request):
     today = timezone.localdate()
-    initial = {"date_from": today.replace(day=1), "date_to": today}
+    app = appsettings.current()
+    d1, d2 = payroll.default_period(today, app)  # this pay week or month (App Settings > Payroll)
+    initial = {"date_from": d1, "date_to": d2}
     if request.GET.get("employee", "").isdigit():  # opened from an employee's page
         initial["employee"] = [int(request.GET["employee"])]
     if request.GET.get("gang_leader", "").isdigit():
@@ -1540,8 +1626,23 @@ def payroll_generate(request):
             "preview_pending": sum((r["pending"] for r in preview), Decimal(0)),
             "counts": {k: sum(1 for r in preview if r["status"] == k) for k in ("new", "update", "exists")},
             "plots": list(form.cleaned_data.get("blocks") or []) if form.is_bound and form.is_valid() else [],
+            # the period chooser: weekly (the pay week from App Settings), monthly, or any dates typed
+            "period": {
+                "kind": request.POST.get("period_kind") if request.POST.get("period_kind") in PERIOD_KINDS else "",
+                "usual": app.pay_period,
+                "start": app.pay_week_start,
+                "pay_day": app.pay_day,
+                "week_text": ui(
+                    "{start} to {end}",
+                    start=ui(dict(WEEKDAYS)[app.pay_week_start]),
+                    end=ui(dict(WEEKDAYS)[app.pay_day]),
+                ),
+            },
         },
     )
+
+
+PERIOD_KINDS = ("week", "month", "custom")
 
 
 def _payslip_lines(p):

@@ -21,4 +21,6 @@ urlpatterns = [
     path("<slug:slug>/pdf/", views.crud_export_pdf, name="pdf"),
     path("<slug:slug>/<int:pk>/edit/", views.crud_form, name="update"),
     path("<slug:slug>/<int:pk>/delete/", views.crud_delete, name="delete"),
+    path("<slug:slug>/<int:pk>/whatsapp/", views.whatsapp_message, name="whatsapp"),
+    path("<slug:slug>/whatsapp/", views.whatsapp_many, name="whatsapp_many"),
 ]

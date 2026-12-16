@@ -7,6 +7,7 @@
     <a href="{% url 'estate:payslip_pdf' p.pk %}" class="btn btn-sm btn-primary"><i class="bi bi-file-earmark-pdf"></i> PDF</a>
     <button onclick="window.print()" class="btn btn-sm btn-outline-secondary"><i class="bi bi-printer"></i> {% t "Print" %}</button>
     <a class="btn btn-sm btn-outline-secondary" href="{% url 'estate:update' 'salary-payments' p.pk %}"><i class="bi bi-pencil"></i> {% t "Edit / pay" %}</a>
+    <button type="button" class="btn btn-sm btn-success" data-whatsapp="{% url 'estate:whatsapp' 'salary-payments' p.pk %}" data-whatsapp-kind="salary-payments"><i class="bi bi-whatsapp"></i> WhatsApp</button>
   </div>
 </div>
 <div class="card mx-auto" style="max-width:760px"><div class="card-body p-4">
@@ -54,4 +55,5 @@
   {% if can_pay %}<div class="no-print mt-2"><a class="btn btn-sm btn-primary" href="{% url 'estate:update' 'salary-payments' p.pk %}#id_current_payment"><i class="bi bi-cash-coin"></i> {% t "Pay / record a payment" %}</a></div>{% endif %}
   <div class="d-flex justify-content-between mt-5 small"><span>{% t "Employer signature" %}</span><span>{% if p.is_labour_count %}{% t "Gang leader signature" %}{% else %}{% t "Employee signature" %}{% endif %}</span></div>
 </div></div>
+{% include "estate/_whatsapp.html" %}
 {% endblock %}

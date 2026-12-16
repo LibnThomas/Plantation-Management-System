@@ -30,6 +30,12 @@
     <div class="col-12"><hr class="my-1"><div class="small text-muted fw-semibold">{% t "Reports and numbering" %}</div></div>
     {% for name in "financial_year_start_month crop_season_start_month employee_code_prefix batch_no_prefix work_hours_per_day"|split %}{% with f=form|field:name %}
     <div class="col-6 col-md-3">{% include "core/_field.html" %}</div>{% endwith %}{% endfor %}
+    <div class="col-12"><hr class="my-1"><div class="small text-muted fw-semibold">{% t "Payroll" %}</div></div>
+    {% for name in "pay_period pay_week_start pay_day"|split %}{% with f=form|field:name %}
+    <div class="col-12 col-md-4">{% include "core/_field.html" %}</div>{% endwith %}{% endfor %}
+    <div class="col-12"><hr class="my-1"><div class="small text-muted fw-semibold"><i class="bi bi-whatsapp"></i> WhatsApp</div></div>
+    {% for name in "whatsapp_country_code whatsapp_number"|split %}{% with f=form|field:name %}
+    <div class="col-12 col-md-6">{% include "core/_field.html" %}</div>{% endwith %}{% endfor %}
   </div>
 </div><div class="card-footer bg-white"><button class="btn btn-primary"><i class="bi bi-check2"></i> {% t "Save" %}</button></div></form>
 {% endwith %}

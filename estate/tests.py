@@ -371,6 +371,47 @@ class WageHistoryTests(Base):
             bad.full_clean()
 
 
+class PayPeriodTests(TestCase):
+    """Generate Payroll's period: the pay week (Monday to Saturday, paid on Saturday) or the month."""
+
+    def test_pay_week_and_month(self):
+        wed, sat, sun, mon = (dt.date(2026, 12, d) for d in (16, 19, 20, 21))
+        week = (dt.date(2026, 12, 14), dt.date(2026, 12, 19))
+        self.assertEqual(payroll.pay_week(wed), week)
+        self.assertEqual(payroll.pay_week(sat), week)
+        self.assertEqual(payroll.pay_week(sun), week)  # Sunday: the week that ended on Saturday
+        self.assertEqual(payroll.pay_week(mon), (mon, dt.date(2026, 12, 26)))
+        # Sunday to Saturday
+        self.assertEqual(payroll.pay_week(wed, start=6, pay_day=5), (dt.date(2026, 12, 13), sat))
+        self.assertEqual(payroll.pay_month(dt.date(2028, 2, 10)), (dt.date(2028, 2, 1), dt.date(2028, 2, 29)))
+        self.assertEqual(payroll.pay_month(dt.date(2026, 12, 31)), (dt.date(2026, 12, 1), dt.date(2026, 12, 31)))
+
+    def test_generate_payroll_starts_with_the_usual_period(self):
+        from django.utils import timezone
+
+        from core import appsettings
+        from core.models import AppSettings
+
+        admin = get_user_model().objects.create_superuser("admin", "admin@example.com", "pw")
+        self.client.force_login(admin)
+        today = timezone.localdate()
+        page = self.client.get("/m/payroll/generate/")
+        form = page.context["form"]
+        self.assertEqual((form.initial["date_from"], form.initial["date_to"]), payroll.pay_week(today))
+        self.assertContains(page, 'data-pk="week"')
+        self.assertEqual(page.context["period"]["week_text"], "Monday to Saturday")
+        AppSettings.objects.filter(pk=1).update(pay_period="month")
+        appsettings.forget()
+        form = self.client.get("/m/payroll/generate/").context["form"]
+        self.assertEqual((form.initial["date_from"], form.initial["date_to"]), payroll.pay_month(today))
+        # the chosen kind stays after Preview
+        resp = self.client.post(
+            "/m/payroll/generate/",
+            {"date_from": "14/12/26", "date_to": "19/12/26", "period_kind": "week", "preview": "1"},
+        )
+        self.assertEqual(resp.context["period"]["kind"], "week")
+
+
 class PayrollTests(WageHistoryTests):
     def test_payroll_uses_rate_of_each_day(self):
         for d in range(25, 31):
@@ -1479,6 +1520,53 @@ class WorkingTimeAndWageLineTests(TestCase):
         self.assertIn("1,570.00", body)
         self.assertNotIn("were changed after", body)
 
+    def test_send_by_whatsapp(self):
+        from core import appsettings
+        from core.models import AppSettings
+
+        leader = m.GangLeader.objects.create(name="Raju", phone="98470 12345")
+        self.post(gang_leader=leader.pk, **{"pay-TOTAL_FORMS": "1", "pay-0-workers": "17", "pay-0-wage": "860"})
+        g = m.GroupWorkEntry.objects.get()
+        data = self.client.get(f"/m/group-work/{g.pk}/whatsapp/").json()
+        self.assertEqual((data["phone"], data["name"], data["country_code"]), ("98470 12345", "Raju", "91"))
+        self.assertIn("7 × 940.00 = 6,580.00", data["text"])
+        self.assertIn("17 × 860.00 = 14,620.00", data["text"])
+        self.assertIn("*Total cost: 21,200.00*", data["text"])
+        self.assertIn({"name": "Raju", "phone": "98470 12345"}, data["contacts"])
+        # the list and the edit page have the button and the window
+        for url, link in (
+            ("/m/group-work/", f"/m/group-work/whatsapp/?ids={g.pk}"),  # from the list: the columns can be chosen
+            (f"/m/group-work/{g.pk}/edit/", f"/m/group-work/{g.pk}/whatsapp/"),
+        ):
+            page = self.client.get(url)
+            self.assertContains(page, f'data-whatsapp="{link}"')
+            self.assertContains(page, 'id="waModal"')
+        self.assertNotContains(self.client.get("/m/employees/"), 'id="waModal"')
+        self.assertEqual(self.client.get(f"/m/employees/{g.pk}/whatsapp/").status_code, 404)
+        # payslip: the gang leader's number, the day by day details as an option
+        pay = payroll.save(
+            None, g.date, g.date, payroll.calculate_counts(g.date, g.date)[leader.pk], gang_leader=leader
+        )
+        self.assertContains(self.client.get(f"/m/payroll/{pay.pk}/payslip/"), 'id="waModal"')
+        data = self.client.get(f"/m/salary-payments/{pay.pk}/whatsapp/").json()
+        self.assertEqual(data["phone"], "98470 12345")
+        self.assertIn("*Net payable: ₹ 21,200.00*", data["text"])
+        self.assertNotIn("Day by day", data["text"])
+        self.assertIn("Day by day", data["more"])
+        self.assertIn("08/12/26 · 24: 7 × 940.00, 17 × 860.00 = 21,200.00", data["more"])
+        # harvest: the number from App Settings
+        AppSettings.objects.filter(pk=1).update(whatsapp_number="9447011111")
+        appsettings.forget()
+        prod = m.Product.objects.create(name="Test wa crop")
+        h = m.Harvest.objects.create(product=prod, date=g.date, quantity=D(290), weighings="150\n140")
+        data = self.client.get(f"/m/harvests/{h.pk}/whatsapp/").json()
+        self.assertEqual(data["phone"], "9447011111")
+        self.assertIn("Weighings: 150 + 140 = 290", data["text"])
+        b = m.ProcessingBatch.objects.create(
+            product=prod, process_type=lookup(m.ProcessType), input_quantity=D(250), output_quantity=D(55)
+        )
+        self.assertIn(b.batch_no, self.client.get(f"/m/processing/{b.pk}/whatsapp/").json()["text"])
+
     def test_more_workers_on_lines_than_in_the_entry(self):
         resp = self.post(**{"pay-TOTAL_FORMS": "1", "pay-0-workers": "30", "pay-0-wage": "860"})
         self.assertEqual(resp.status_code, 200)
@@ -1522,6 +1610,125 @@ class HarvestWeighingTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Not a number: abc")
         self.assertFalse(m.Harvest.objects.exists())
+
+
+class WhatsAppTickedRowsTests(TestCase):
+    """Rows ticked in a list (attendance, individual work, harvest ...) sent in one WhatsApp message."""
+
+    def setUp(self):
+        self.client.force_login(get_user_model().objects.create_superuser("admin", "admin@example.com", "pw"))
+        self.job = m.JobType.objects.create(name="Test weeding", default_daily_wage=D(700), default_ot_rate=D(80))
+        kind = lookup(m.EmploymentType)
+        self.ravi = m.Employee.objects.create(
+            full_name="Ravi", job_type=self.job, employment_type=kind, phone="98470 22222"
+        )
+        self.anu = m.Employee.objects.create(full_name="Anu", job_type=self.job, employment_type=kind)
+
+    def get(self, slug, rows):
+        return self.client.get(f"/m/{slug}/whatsapp/", {"ids": ",".join(str(r.pk) for r in rows)})
+
+    def test_attendance(self):
+        full = lookup(m.AttendanceStatus, pay_fraction=1)
+        half = lookup(m.AttendanceStatus, pay_fraction=D("0.5"))
+        day = dt.date(2026, 12, 14)
+        rows = [
+            m.Attendance.objects.create(employee=self.ravi, date=day + dt.timedelta(days=1), status=half),
+            m.Attendance.objects.create(employee=self.ravi, date=day, status=full, ot_hours=D(2)),
+        ]
+        page = self.client.get("/m/attendance/")
+        self.assertContains(page, "data-wa-pick", count=2)
+        self.assertContains(page, 'data-whatsapp-selected="/m/attendance/whatsapp/"')
+        data = self.get("attendance", rows).json()
+        self.assertEqual(data["phone"], "98470 22222")
+        self.assertTrue(data["name"].startswith("Ravi"))
+        text = data["text"]
+        self.assertIn("14/12/26 – 15/12/26", text)
+        self.assertLess(text.index("14/12/26 · Full day · OT 2 h"), text.index("15/12/26 · Half day"))  # oldest first
+        self.assertIn("*Full days: 1 · Half days: 1 · OT: 2 h*", text)
+        # two people: each with their own lines, no number filled in
+        rows.append(m.Attendance.objects.create(employee=self.anu, date=day, status=full))
+        data = self.get("attendance", rows).json()
+        self.assertEqual(data["phone"], "")
+        self.assertIn("*Ravi", data["text"])
+        self.assertIn("*Anu", data["text"])
+        # one row: the full message
+        data = self.get("attendance", rows[:1]).json()
+        self.assertIn("*Attendance: Half day*", data["text"])
+        self.assertEqual(self.client.get("/m/attendance/whatsapp/", {"ids": "999"}).status_code, 404)
+        self.assertEqual(self.client.get("/m/employees/whatsapp/", {"ids": str(self.ravi.pk)}).status_code, 404)
+        self.assertNotContains(self.client.get("/m/employees/"), "data-wa-pick")
+
+    def test_only_the_columns_chosen(self):
+        full = lookup(m.AttendanceStatus, pay_fraction=1)
+        day = dt.date(2026, 12, 14)
+        rows = [
+            m.Attendance.objects.create(employee=self.ravi, date=day, status=full, ot_hours=D(2)),
+            m.Attendance.objects.create(
+                employee=self.ravi, date=day + dt.timedelta(days=1), status=full, ot_hours=D(1)
+            ),
+        ]
+        ids = ",".join(str(r.pk) for r in rows)
+        data = self.client.get("/m/attendance/whatsapp/", {"ids": ids, "cols": "date,status,ot_hours,nonsense"}).json()
+        self.assertEqual(data["mode"], "cols")
+        self.assertIn({"name": "employee", "label": "Employee"}, data["columns"])
+        self.assertEqual(data["phone"], "98470 22222")
+        lines = data["text"].split("\n")
+        self.assertIn("_Date · Attendance · Overtime hours_", lines)
+        self.assertIn("14/12/26 · Full day · 2", lines)
+        self.assertIn("15/12/26 · Full day · 1", lines)
+        self.assertIn("*Total* (2): Overtime hours: 3", lines)
+        self.assertNotIn("Ravi", data["text"])  # Employee not chosen
+        # one row: "Label: value"
+        data = self.client.get("/m/attendance/whatsapp/", {"ids": rows[0].pk, "cols": "date,employee"}).json()
+        self.assertIn("Date: 14/12/26", data["text"])
+        self.assertIn("Employee: Ravi", data["text"])
+        # nothing known chosen: the usual message
+        data = self.client.get("/m/attendance/whatsapp/", {"ids": ids, "cols": "nonsense"}).json()
+        self.assertEqual(data["mode"], "usual")
+        self.assertIn("*Full days: 2", data["text"])
+        # the list's row icon offers the columns too
+        self.assertContains(
+            self.client.get("/m/attendance/"), f'data-whatsapp="/m/attendance/whatsapp/?ids={rows[0].pk}"'
+        )
+
+    def test_labour_count_columns(self):
+        leader = m.GangLeader.objects.create(name="Raju", phone="98470 33333")
+        entries = []
+        for d, n, line in ((14, 24, (17, 860)), (15, 10, (2, 865))):
+            g = m.GroupWorkEntry(
+                date=dt.date(2026, 12, d),
+                job_type=self.job,
+                gang_leader=leader,
+                workers_count=D(n),
+                wage_per_worker=D(940),
+            )
+            g.wage_auto = False
+            g.save()
+            m.GroupWorkPayLine.objects.create(entry=g, workers=D(line[0]), wage=D(line[1]))
+            g.update_wages()
+            entries.append(g)
+        ids = ",".join(str(g.pk) for g in entries)
+        data = self.client.get("/m/group-work/whatsapp/", {"ids": ids, "cols": "date,workers_count,total_wages"}).json()
+        self.assertEqual(data["phone"], "98470 33333")
+        self.assertIn("14/12/26 · 24 (7 × 940.00, 17 × 860.00) · 21,200", data["text"])
+        self.assertIn("Total no. of workers: 34 (15 × 940.00 · Test weeding", data["text"])
+        self.assertIn("Total wages: 30,450", data["text"])
+
+    def test_work_details_and_harvest(self):
+        day = dt.date(2026, 12, 14)
+        works = [
+            m.WorkEntry.objects.create(employee=self.ravi, date=day, job_type=self.job, wage=D(700)),
+            m.WorkEntry.objects.create(
+                employee=self.ravi, date=day + dt.timedelta(days=1), job_type=self.job, wage=D(700)
+            ),
+        ]
+        data = self.get("work-entries", works).json()
+        self.assertEqual(data["phone"], "98470 22222")
+        self.assertIn("*Total: 1,400.00* (2)", data["text"])
+        self.assertContains(self.client.get(f"/m/work-entries/{works[0].pk}/edit/"), 'id="waModal"')
+        crop = m.Product.objects.create(name="Test ticked crop")
+        harvests = [m.Harvest.objects.create(product=crop, date=day, quantity=D(q)) for q in (300, 150)]
+        self.assertIn("*Total Test ticked crop: 450*", self.get("harvests", harvests).json()["text"])
 
 
 class ProcessingHarvestTests(TestCase):
