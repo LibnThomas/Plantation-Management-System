@@ -208,6 +208,13 @@ class NotificationRuleForm(StyledModelForm):
         else:
             self.initial.setdefault("weekdays", ["0", "1", "2", "3", "4", "5"])
 
+    def clean_weekdays(self):
+        # stored as "0,1,2,3,4,5" (0 = Monday): made here, before the model checks the value's length
+        days = sorted(
+            {int(x) for x in self.cleaned_data.get("weekdays") or [] if str(x).isdigit() and 0 <= int(x) <= 6}
+        )
+        return ",".join(str(x) for x in days)
+
     def clean(self):
         from estate import notifications
         from estate.registry import get as get_cfg
@@ -226,7 +233,3 @@ class NotificationRuleForm(StyledModelForm):
         if not d.get("weekdays"):
             self.add_error("weekdays", ui("Choose at least one day."))
         return d
-
-    def save(self, commit=True):
-        self.instance.weekdays = ",".join(sorted(self.cleaned_data.get("weekdays") or []))
-        return super().save(commit)

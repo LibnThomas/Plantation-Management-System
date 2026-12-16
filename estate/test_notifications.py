@@ -224,6 +224,11 @@ class NotificationTests(TestCase):
         self.assertEqual(
             (rule.weekdays, rule.days, rule.enabled, list(rule.users.all())), ("0,2,4", [0, 2, 4], True, [admin])
         )
+        every_day = {**data, "name": "Every day", "weekdays": [str(d) for d in range(7)]}
+        self.assertEqual(self.client.post("/settings/notifications/rules/add/", every_day).status_code, 302)
+        self.assertEqual(m.NotificationRule.objects.get(name="Every day").weekdays, "0,1,2,3,4,5,6")
+        none = {**data, "name": "No days", "weekdays": []}
+        self.assertContains(self.client.post("/settings/notifications/rules/add/", none), "Choose at least one day")
         bad = {**data, "name": "Bad", "module": "harvests"}  # no due date in harvests
         self.assertContains(self.client.post("/settings/notifications/rules/add/", bad), "Only Fertilizer")
         bad = {**data, "name": "Bad", "module": "sales", "trigger": "missing"}  # sales have no plot

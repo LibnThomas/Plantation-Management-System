@@ -419,6 +419,11 @@
   "ml": "{date} വരെയുള്ള എല്ലാ {product} വിളവെടുപ്പും സംസ്കരിച്ചതായി അടയാളപ്പെടുത്തി.",
   "ta": "{date} வரையிலான அனைத்து {product} அறுவடையும் பதப்படுத்தியதாகக் குறிக்கப்பட்டது."
  },
+ "Allow notifications when the browser asks.": {
+  "hi": "ब्राउज़र पूछे तो सूचनाओं की अनुमति दें।",
+  "ml": "ബ്രൗസർ ചോദിക്കുമ്പോൾ അറിയിപ്പുകൾ അനുവദിക്കുക.",
+  "ta": "உலாவி கேட்கும்போது அறிவிப்புகளை அனுமதிக்கவும்."
+ },
  "Already exists": {
   "hi": "पहले से मौजूद है",
   "ml": "ഇതിനകം നിലവിലുണ്ട്",
@@ -4139,6 +4144,11 @@
   "ml": "സെർവറിൽ അറിയിപ്പുകൾ ഇതുവരെ സജ്ജമല്ല: pywebpush പാക്കേജ് ഇല്ല (pip install pywebpush).",
   "ta": "சர்வரில் அறிவிப்புகள் இன்னும் அமைக்கப்படவில்லை: pywebpush தொகுப்பு இல்லை (pip install pywebpush)."
  },
+ "Notifications were not allowed. Allow them for this site in the browser (the icon left of the address), then try again.": {
+  "hi": "सूचनाओं की अनुमति नहीं दी गई। ब्राउज़र में इस साइट के लिए अनुमति दें (पते के बाईं ओर का आइकन), फिर कोशिश करें।",
+  "ml": "അറിയിപ്പുകൾ അനുവദിച്ചില്ല. ബ്രൗസറിൽ ഈ സൈറ്റിന് അനുവദിക്കുക (വിലാസത്തിന് ഇടതുവശത്തെ ഐക്കൺ), വീണ്ടും ശ്രമിക്കുക.",
+  "ta": "அறிவிப்புகள் அனுமதிக்கப்படவில்லை. உலாவியில் இந்தத் தளத்திற்கு அனுமதிக்கவும் (முகவரிக்கு இடதுபுற ஐகான்), மீண்டும் முயலவும்."
+ },
  "November": {
   "hi": "नवंबर",
   "ml": "നവംബർ",
@@ -4563,6 +4573,11 @@
   "hi": "PMS बैकअप",
   "ml": "PMS ബാക്കപ്പ്",
   "ta": "PMS காப்புப் பிரதி"
+ },
+ "PMS could not save this device": {
+  "hi": "PMS इस डिवाइस को सेव नहीं कर सका",
+  "ml": "PMS-ന് ഈ ഉപകരണം സേവ് ചെയ്യാനായില്ല",
+  "ta": "PMS இந்தச் சாதனத்தைச் சேமிக்க முடியவில்லை"
  },
  "PMS notifications work": {
   "hi": "PMS सूचनाएँ काम कर रही हैं",
@@ -6408,6 +6423,11 @@
   "hi": "{amount} का बकाया बाद के पेरोल में जोड़ा गया:",
   "ml": "{amount} ബാക്കി പിന്നീടുള്ള ശമ്പളപ്പട്ടികയിൽ ചേർത്തു:",
   "ta": "{amount} நிலுவை பின்னர் வரும் சம்பளப் பட்டியலில் சேர்க்கப்பட்டது:"
+ },
+ "The browser could not reach its push service. Brave: turn on Use Google services for push messaging (brave://settings/privacy). Otherwise check the internet connection and try again.": {
+  "hi": "ब्राउज़र अपनी पुश सेवा तक नहीं पहुँच सका। Brave: 'Use Google services for push messaging' चालू करें (brave://settings/privacy)। नहीं तो इंटरनेट कनेक्शन जाँचें और फिर कोशिश करें।",
+  "ml": "ബ്രൗസറിന് അതിന്റെ പുഷ് സേവനത്തിൽ എത്താനായില്ല. Brave: 'Use Google services for push messaging' ഓണാക്കുക (brave://settings/privacy). അല്ലെങ്കിൽ ഇന്റർനെറ്റ് കണക്ഷൻ പരിശോധിച്ച് വീണ്ടും ശ്രമിക്കുക.",
+  "ta": "உலாவியால் அதன் புஷ் சேவையை அடைய முடியவில்லை. Brave: 'Use Google services for push messaging' இயக்கவும் (brave://settings/privacy). இல்லையெனில் இணைய இணைப்பைச் சரிபார்த்து மீண்டும் முயலவும்."
  },
  "The chosen database {db} could not be reached when the app started, so the database in .env is used: {error}": {
   "hi": "ऐप शुरू होते समय चुना गया डेटाबेस {db} उपलब्ध नहीं था, इसलिए .env वाला डेटाबेस उपयोग हो रहा है: {error}",
