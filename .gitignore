@@ -12,3 +12,4 @@ Claude outputs/
 database.local.json
 backups/
 plantation_db.dump
+.deploy.local

@@ -396,15 +396,17 @@
 </div>
 <div class="card">
   <div class="card-header bg-white d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <span><i class="bi bi-archive"></i> {% t "Backup files" %} <span class="small text-muted">({{ bk.files|length }})</span></span>
+    <span><i class="bi bi-archive"></i> {% t "Backup files" %} <span class="small text-muted">({{ bk.files|length }})</span>
+      <button type="button" class="btn btn-sm btn-outline-danger ms-2" id="bk-delete-ticked" hidden><i class="bi bi-trash"></i> {% t "Delete ticked" %} (<span data-bk-count>0</span>)</button></span>
     <div class="bk-filters d-flex flex-wrap gap-1" id="bk-filters">
       <button type="button" class="btn btn-sm btn-primary" data-kind="">{% t "All" %}</button>
       {% for key, label in bk.kinds %}<button type="button" class="btn btn-sm btn-outline-secondary" data-kind="{{ key }}">{{ label }}</button>{% endfor %}
     </div>
   </div>
   <div class="table-responsive"><table class="table table-sm align-middle mb-0" id="bk-files">
-    <thead><tr><th>{% t "Type" %}</th><th>{% t "File" %}</th><th>{% t "Format" %}</th><th class="text-end">{% t "Size" %}</th><th>{% t "Saved on" %}</th><th></th></tr></thead>
+    <thead><tr><th class="bk-tick"><input type="checkbox" class="form-check-input" id="bk-tick-all" title="{% t 'Tick all shown' %}" aria-label="{% t 'Tick all shown' %}"></th><th>{% t "Type" %}</th><th>{% t "File" %}</th><th>{% t "Format" %}</th><th class="text-end">{% t "Size" %}</th><th>{% t "Saved on" %}</th><th></th></tr></thead>
     <tbody>{% for f in bk.files %}<tr data-kind="{{ f.kind }}">
+      <td class="bk-tick"><input type="checkbox" class="form-check-input" data-bk-tick value="{{ f.file }}" data-name="{{ f.name }}" aria-label="{% t 'Tick' %}"></td>
       <td><span class="bk-kind {{ f.kind }}">{{ f.kind_label }}</span></td>
       <td><span class="bk-path">{{ f.name }}</span></td>
       <td>{{ f.format }}</td>
@@ -413,9 +415,10 @@
       <td class="text-end text-nowrap">
         <a class="btn btn-sm btn-outline-secondary" href="{% url 'core:backup_download' %}?file={{ f.file|urlencode }}"><i class="bi bi-download"></i> {% t "Download" %}</a>
         <button type="button" class="btn btn-sm btn-outline-danger" data-restore="{{ f.file }}" data-name="{{ f.name }}" data-when="{{ f.modified|date:'d/m/Y H:i' }}"><i class="bi bi-arrow-counterclockwise"></i> {% t "Restore" %}</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-bk-delete="{{ f.file }}" data-name="{{ f.name }}" title="{% t 'Delete' %}" aria-label="{% t 'Delete' %}"><i class="bi bi-trash"></i></button>
       </td></tr>
-    {% empty %}<tr><td colspan="6" class="text-center text-muted py-4">{% t "No backups yet - press Back up now, or wait for the automatic backup." %}</td></tr>{% endfor %}
-    <tr class="d-none" id="bk-none"><td colspan="6" class="text-center text-muted py-4">{% t "No backups of this type." %}</td></tr></tbody>
+    {% empty %}<tr><td colspan="7" class="text-center text-muted py-4">{% t "No backups yet - press Back up now, or wait for the automatic backup." %}</td></tr>{% endfor %}
+    <tr class="d-none" id="bk-none"><td colspan="7" class="text-center text-muted py-4">{% t "No backups of this type." %}</td></tr></tbody>
   </table></div>
   <div class="card-footer bg-white small text-muted">{% t "Restoring replaces all records, users, labels and estate settings with the backup's data. A safety backup of the current data is saved first (Before a restore). The master login, the subscription, the theme and these backup settings are not changed by a restore." %}</div>
 </div>
@@ -436,6 +439,19 @@
     <button type="button" class="btn btn-primary" data-fd="use"><i class="bi bi-check2"></i> {% t "Use this folder" %}</button></div>
 </div></div></div>
 <script id="bk-text" type="application/json">{"pick": "{% filter escapejs %}{% t 'Choose a folder and back up' %}{% endfilter %}", "download": "{% filter escapejs %}{% t 'Back up to this device' %}{% endfilter %}", "making": "{% filter escapejs %}{% t 'Making the backup... please wait, this can take a minute.' %}{% endfilter %}", "savedPicked": "{% filter escapejs %}{% t 'Backup saved on this device as {file}.' %}{% endfilter %}", "savedDownload": "{% filter escapejs %}{% t 'Backup downloaded to this device as {file} (see your Downloads, or where your browser saves files).' %}{% endfilter %}", "kept": "{% filter escapejs %}{% t 'Also kept on the server as {file}.' %}{% endfilter %}", "failed": "{% filter escapejs %}{% t 'The backup could not be made.' %}{% endfilter %}", "fileType": "{% filter escapejs %}{% t 'PMS backup' %}{% endfilter %}"}</script>
+<div class="modal fade" id="bk-delete-modal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><form method="post" class="modal-content" id="bk-delete-form">{% csrf_token %}
+  <input type="hidden" name="tab" value="backup"><input type="hidden" name="action" value="delete"><input type="hidden" name="confirm" value="yes">
+  <div class="modal-body p-4">
+    <div class="d-flex align-items-center gap-3 mb-3"><div class="renew-dot text-bg-danger"><i class="bi bi-trash"></i></div><h5 class="mb-0">{% t "Delete backups" %}</h5></div>
+    <p class="small mb-2" data-bk-del="count"></p>
+    <ul class="small bk-del-list mb-3" data-bk-del="list"></ul>
+    <div class="alert alert-warning small py-2 mb-0" data-bk-del="newest" hidden><i class="bi bi-exclamation-triangle-fill"></i> {% t "This includes the newest backup." %}</div>
+    <p class="small text-muted mt-2 mb-0">{% t "Deleted backup files can't be brought back. Download a backup first if you may need it later." %}</p>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">{% t "Cancel" %}</button>
+    <button class="btn btn-danger"><i class="bi bi-trash"></i> {% t "Delete" %}</button></div>
+</form></div></div>
+<script id="bk-del-text" type="application/json">{"one": "{% filter escapejs %}{% t 'Delete this backup file?' %}{% endfilter %}", "many": "{% filter escapejs %}{% t 'Delete these {n} backup files?' %}{% endfilter %}", "more": "{% filter escapejs %}{% t '... and {n} more' %}{% endfilter %}"}</script>
 <div class="modal fade" id="restore-modal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form method="post" class="modal-content" id="restore-form">{% csrf_token %}
   <input type="hidden" name="tab" value="backup"><input type="hidden" name="action" value="restore"><input type="hidden" name="file" id="restore-file">
   <div class="modal-body p-4">
@@ -544,6 +560,42 @@
   document.querySelectorAll("[data-busy-form]").forEach((f) => f.addEventListener("submit", () => {
     const b = f.querySelector("button"); setTimeout(() => { b.disabled = true; b.insertAdjacentHTML("afterbegin", '<span class="spinner-border spinner-border-sm me-1"></span>'); }, 0);
   }));
+
+  // Delete backups: one (the bin on its row) or the ticked ones; ticking all ticks the rows shown (type filter)
+  const delModalEl = document.getElementById("bk-delete-modal"), delModal = new bootstrap.Modal(delModalEl);
+  const delForm = document.getElementById("bk-delete-form"), DT = JSON.parse(document.getElementById("bk-del-text").textContent);
+  const ticks = () => Array.from(document.querySelectorAll("[data-bk-tick]"));
+  const shownTick = (cb) => !cb.closest("tr").classList.contains("d-none");
+  const tickAll = document.getElementById("bk-tick-all"), delTicked = document.getElementById("bk-delete-ticked");
+  const newest = rows.length ? rows[0].querySelector("[data-bk-tick]").value : "";  // the list is newest first
+  function countTicks() {
+    const on = ticks().filter((cb) => cb.checked);
+    delTicked.hidden = !on.length;
+    delTicked.querySelector("[data-bk-count]").textContent = on.length;
+    const shown = ticks().filter(shownTick);
+    tickAll.checked = shown.length > 0 && shown.every((cb) => cb.checked);
+    tickAll.indeterminate = !tickAll.checked && shown.some((cb) => cb.checked);
+  }
+  tickAll.addEventListener("change", () => { ticks().filter(shownTick).forEach((cb) => { cb.checked = tickAll.checked; }); countTicks(); });
+  ticks().forEach((cb) => cb.addEventListener("change", countTicks));
+  document.getElementById("bk-filters").addEventListener("click", () => setTimeout(countTicks, 0));
+  function askDelete(files) {
+    delForm.querySelectorAll("input[name=file]").forEach((x) => x.remove());
+    const list = delModalEl.querySelector('[data-bk-del="list"]');
+    list.innerHTML = "";
+    files.forEach((f, i) => {
+      const input = document.createElement("input");
+      input.type = "hidden"; input.name = "file"; input.value = f.file;
+      delForm.appendChild(input);
+      if (i < 10) { const li = document.createElement("li"); li.className = "bk-path"; li.textContent = f.name; list.appendChild(li); }
+    });
+    if (files.length > 10) { const li = document.createElement("li"); li.textContent = DT.more.replace("{n}", files.length - 10); list.appendChild(li); }
+    delModalEl.querySelector('[data-bk-del="count"]').textContent = files.length === 1 ? DT.one : DT.many.replace("{n}", files.length);
+    delModalEl.querySelector('[data-bk-del="newest"]').hidden = !files.some((f) => f.file === newest);
+    delModal.show();
+  }
+  document.querySelectorAll("[data-bk-delete]").forEach((b) => b.addEventListener("click", () => askDelete([{ file: b.dataset.bkDelete, name: b.dataset.name }])));
+  delTicked.addEventListener("click", () => askDelete(ticks().filter((cb) => cb.checked).map((cb) => ({ file: cb.value, name: cb.dataset.name }))));
 
   // Back up to this device: the browser saves the file on the computer / phone in use. Where the browser can
   // (Chrome / Edge on a computer) the folder and name are chosen first; elsewhere it is a normal download.

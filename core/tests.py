@@ -2,6 +2,7 @@ import datetime as dt
 import io
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from django.conf import settings
@@ -363,6 +364,29 @@ class BackupTests(Base):
             "/settings/app/", {"tab": "backup", "action": "restore", "file": "../x.json", "confirm": "yes"}, follow=True
         )
         self.assertContains(resp, "Unknown backup file")
+
+    def test_delete_backups(self):
+        from . import backups
+
+        names = []
+        for _ in range(2):
+            names.append(backups.make_backup("manual")["file"])
+            time.sleep(1.1)  # one name a second
+        self.client.force_login(self.admin)  # not the master: nothing deleted
+        self.client.post("/settings/app/", {"tab": "backup", "action": "delete", "file": names, "confirm": "yes"})
+        self.assertTrue(all((self.dir / n).is_file() for n in names))
+        self.client.force_login(self.master)
+        page = self.client.get("/settings/app/?tab=backup")
+        self.assertContains(page, "data-bk-delete=", count=2)
+        resp = self.client.post("/settings/app/", {"tab": "backup", "action": "delete", "file": names[0]}, follow=True)
+        self.assertContains(resp, "Choose the backups to delete and confirm")  # not confirmed
+        self.assertTrue((self.dir / names[0]).is_file())
+        data = {"tab": "backup", "action": "delete", "file": [names[0], "../../etc/passwd"], "confirm": "yes"}
+        resp = self.client.post("/settings/app/", data, follow=True)
+        self.assertContains(resp, "1 backup(s) deleted.")
+        self.assertContains(resp, "Not deleted: ../../etc/passwd")
+        self.assertFalse((self.dir / names[0]).exists())
+        self.assertTrue((self.dir / names[1]).is_file())
 
     def test_back_up_to_this_device(self):
         self.client.force_login(self.admin)

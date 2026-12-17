@@ -582,6 +582,16 @@ def _backup_post(request):
             messages.success(
                 request, ui("Uploaded as {file}. Press Restore on it in Backup files to use it.", file=name)
             )
+    elif action == "delete":
+        names = request.POST.getlist("file")
+        if request.POST.get("confirm") != "yes" or not names:
+            messages.error(request, ui("Choose the backups to delete and confirm."))
+            return back
+        deleted, problems = backups.delete_backups(names)
+        if deleted:
+            messages.success(request, ui("{n} backup(s) deleted.", n=len(deleted)))
+        for problem in problems:
+            messages.error(request, ui("Not deleted: {error}", error=problem))
     elif action == "restore":
         if request.POST.get("confirm") != "yes":
             messages.error(request, ui("Please confirm the restore."))

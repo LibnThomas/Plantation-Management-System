@@ -50,6 +50,20 @@ Lists let you load 25 – 500 rows per page for it; the server search / filters 
 
 ## Installation
 
+### Quick install / update (macOS, Linux): `./deploy.sh`
+```bash
+git clone <repository> plantation_ms && cd plantation_ms
+./deploy.sh                      # first time: asks a few questions and writes .env, then installs everything
+./deploy.sh --prod               # the live server (DEBUG off, your web address, gunicorn)
+./deploy.sh --venv ~/envs/pms    # keep the virtual environment outside the project (remembered)
+./deploy.sh --run                # ... and start PMS at the end
+git pull && ./deploy.sh          # update: new packages, migrations and static files
+```
+It finds Python 3.11+, makes the virtual environment (`.venv` by default), installs `requirements.txt`,
+writes `.env` from `.env.example` if there is none (an existing `.env` is never changed), creates the
+PostgreSQL database if it is missing (the user needs `CREATEDB`), runs `migrate` and `collectstatic`, offers to
+make an administrator login and runs the checks. The steps below do the same by hand.
+
 ### 1. Requirements
 - Python 3.11+
 - PostgreSQL 13+

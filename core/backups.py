@@ -616,6 +616,23 @@ def resolve_file(rel, root=None):
     return path
 
 
+def delete_backups(names, root=None):
+    """Delete backup files (master login: App Settings > Backup & restore). Only files of the backup folder
+    can be deleted. Returns (deleted names, problems)."""
+    root = root or backup_dir()
+    deleted, problems = [], []
+    with _lock:
+        for rel in dict.fromkeys(names):
+            try:
+                path = resolve_file(rel, root)
+                path.unlink()
+            except (BackupError, OSError) as exc:
+                problems.append(f"{rel}: {exc}")
+                continue
+            deleted.append(rel)
+    return deleted, problems
+
+
 # ---------------------------------------------------------------------------- restore
 def _keep():
     """What stays as it is during a restore."""
